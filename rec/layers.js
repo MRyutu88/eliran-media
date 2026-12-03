@@ -7,8 +7,8 @@
 // the caller has set to the right time first (videoNeeds: the editor asks without waiting, the render waits).
 // Layouts per segment: "full" (the video on the whole frame, Eliran over it), "split" (video in the top half, Eliran in
 // the bottom half on the segment color), "corner" (a small window in front of Eliran, dragged like an image).
-import { BG } from "./avatar.js?v=8";
-import { drawVideo } from "./video.js?v=8";
+import { BG } from "./avatar.js?v=9";
+import { drawVideo } from "./video.js?v=9";
 
 export const MAX_SIDE = 2048; // decode size cap: enough for 1080x1920 with the slow zoom, small enough for a phone
 export const ANIMS = { pop: "צץ", slide: "החלקה", fade: "הופעה", cut: "חיתוך" };
@@ -48,9 +48,9 @@ export async function decode(blob) {
 }
 
 // ---- background ----------------------------------------------------------------------------------------------
-// The segments as {t, color, img?, fit?, kb?, vid?, vfrom?, layout?, vol?, vx?, vy?, vw?}: the start (bg0*) then
-// the changes, by time.
-export const SEG_KEYS = ["img", "fit", "kb", "vid", "vfrom", "layout", "vol", "vx", "vy", "vw"];
+// The segments as {t, color, img?, fit?, kb?, vid?, vfrom?, vto?, vend?, layout?, vol?, vx?, vy?, vw?}: the start
+// (bg0*) then the changes, by time.
+export const SEG_KEYS = ["img", "fit", "kb", "vid", "vfrom", "vto", "vend", "layout", "vol", "vx", "vy", "vw"];
 export function segments(edit) {
   const start = { id: "bg0", t: 0, color: edit.bg0 || BG, fade: 0 };
   for (const k of SEG_KEYS) start[k] = edit["bg0" + k];
@@ -65,12 +65,21 @@ export function segAt(edit, t) {
   return { cur, prev: p < 1 ? segs[i - 1] : null, p, i, end: segs[i + 1]?.t ?? Infinity };
 }
 export const layoutOf = (seg) => (seg?.vid ? (LAYOUTS[seg.layout] ? seg.layout : "full") : "full");
-// ms into the video of segment seg at take time t (frozen on the last frame by the source after the end)
-export const videoTime = (seg, t) => Math.max(0, (seg.vfrom || 0) + (t - seg.t));
+// ms into the video of segment seg at take time t: from vfrom on, held at the trim end vto (version 9) when there is
+// one; after the video's own end the source keeps its last frame.
+export const videoTime = (seg, t) => {
+  const v = Math.max(0, (seg.vfrom || 0) + (t - seg.t));
+  return seg.vto != null ? Math.min(v, seg.vto) : v;
+};
+// The ms into the video where the segment's clip ends: the trim end, else the video's own end (srcMs, Infinity unknown).
+export const clipEnd = (seg, srcMs = Infinity) => Math.min(seg.vto ?? Infinity, srcMs);
+// True when the clip has ended and the segment is set to hide it then (vend "hide"; default "freeze" = the frame stays).
+export const videoGone = (seg, t, srcMs = Infinity) =>
+  seg.vend === "hide" && (seg.vfrom || 0) + (t - seg.t) >= clipEnd(seg, srcMs);
 // The video frames needed at t: [{vid, ms}] (the segment, and the one before it during a fade).
 export function videoNeeds(edit, t) {
   const { cur, prev } = segAt(edit, t), out = [];
-  for (const s of [cur, prev]) if (s?.vid && !out.some((o) => o.vid === s.vid)) out.push({ vid: s.vid, ms: videoTime(s, t) });
+  for (const s of [cur, prev]) if (s?.vid && !videoGone(s, t) && !out.some((o) => o.vid === s.vid)) out.push({ vid: s.vid, ms: videoTime(s, t) });
   return out;
 }
 // Where Eliran is drawn for a segment: the whole frame, or the bottom half in "split" (9:16 kept, so he fits its height).
@@ -84,9 +93,9 @@ function fitIn(sw, sh, x, y, bw, bh, cover) {
   const s = cover ? Math.max(bw / sw, bh / sh) : Math.min(bw / sw, bh / sh), dw = sw * s, dh = sh * s;
   return { x: x + (bw - dw) / 2, y: y + (bh - dh) / 2, w: dw, h: dh };
 }
-function drawSegVideo(g, w, h, seg, videos) {
+function drawSegVideo(g, w, h, seg, t, videos) {
   const src = videos?.get(seg.vid), lay = layoutOf(seg);
-  if (!src?.cur || lay === "corner") return;
+  if (!src?.cur || lay === "corner" || videoGone(seg, t, src.ms)) return;
   const box = lay === "split" ? { x: 0, y: 0, w, h: h / 2 } : { x: 0, y: 0, w, h };
   const r = fitIn(src.w, src.h, box.x, box.y, box.w, box.h, seg.fit !== "contain");
   g.save();
@@ -100,9 +109,9 @@ function cornerBox(seg, src, w, h) {
   const dw = (seg.vw ?? CORNER.vw) * w, dh = dw * src.h / src.w;
   return { cx: (seg.vx ?? CORNER.vx) * w, cy: (seg.vy ?? CORNER.vy) * h, dw, dh };
 }
-function drawCorner(g, w, h, seg, videos, alpha, selected) {
+function drawCorner(g, w, h, seg, t, videos, alpha, selected) {
   const src = videos?.get(seg.vid), box = cornerBox(seg, src, w, h);
-  if (!box || !src.cur) return;
+  if (!box || !src.cur || videoGone(seg, t, src.ms)) return;
   const { cx, cy, dw, dh } = box, pad = w * 0.012, r = w * 0.03;
   g.save();
   g.globalAlpha = alpha;
@@ -123,7 +132,7 @@ function drawCorner(g, w, h, seg, videos, alpha, selected) {
 function drawSeg(g, w, h, seg, t, bitmaps, videos) {
   g.fillStyle = seg.color || BG;
   g.fillRect(0, 0, w, h);
-  if (seg.vid) { drawSegVideo(g, w, h, seg, videos); return; }
+  if (seg.vid) { drawSegVideo(g, w, h, seg, t, videos); return; }
   const bmp = seg.img ? bitmaps?.get(seg.img) : null;
   if (!bmp) return;
   const cover = seg.fit !== "contain";
@@ -220,15 +229,15 @@ export function composite(g, w, h, edit, t, gl, bitmaps, opts = {}, videos = nul
   const a = eliranBox(at.cur, w, h), b = at.prev ? eliranBox(at.prev, w, h) : a; // a fade between layouts moves the box
   const lerp = (k) => b[k] + (a[k] - b[k]) * q;
   g.drawImage(gl, lerp("x"), lerp("y"), lerp("w"), lerp("h"));
-  if (at.prev && layoutOf(at.prev) === "corner") drawCorner(g, w, h, at.prev, videos, 1 - q, false);
-  if (layoutOf(at.cur) === "corner") drawCorner(g, w, h, at.cur, videos, q, opts.sel === at.cur.id);
+  if (at.prev && layoutOf(at.prev) === "corner") drawCorner(g, w, h, at.prev, t, videos, 1 - q, false);
+  if (layoutOf(at.cur) === "corner") drawCorner(g, w, h, at.cur, t, videos, q, opts.sel === at.cur.id);
   drawImages(g, w, h, edit, t, bitmaps, "front", opts.sel);
 }
 
 // The corner video under the point (fx, fy frame fractions) at t, or null: the segment shown then.
 export function hitVideo(edit, t, fx, fy, videos) {
   const { cur } = segAt(edit, t);
-  if (layoutOf(cur) !== "corner") return null;
+  if (layoutOf(cur) !== "corner" || videoGone(cur, t, videos?.get(cur.vid)?.ms)) return null;
   const box = cornerBox(cur, videos?.get(cur.vid), 1, 1);
   if (!box) return null;
   const px = Math.abs(fx - box.cx), py = Math.abs(fy - box.cy) * 16 / 9; // in widths, as boxOf(.., 1, 1)
@@ -238,7 +247,7 @@ export function hitVideo(edit, t, fx, fy, videos) {
 // ---- sound -----------------------------------------------------------------------------------------------------
 // The whole take's sound on the take clock (sample 0 = t 0): Eliran's voice (shifted by voiceStart ms, as the mic
 // started after t0) + the sound of every video segment at its volume (vol 0..1, default VOL), from vfrom on, silent
-// after the video's end. One function for the editor playback and the render, so they sound the same.
+// after the clip's end (the trim end vto, or the video's end). One function for the editor playback and the render, so they sound the same.
 // sounds = Map vid -> AudioBuffer at sampleRate (null = no sound). -> AudioBuffer, or null when there is nothing.
 export const VOL = 0.5;
 export function mixAudio({ voice, voiceStart = 0, edit, sounds, lengthMs, sampleRate }) {
@@ -263,8 +272,12 @@ export function mixAudio({ voice, voiceStart = 0, edit, sounds, lengthMs, sample
   const goesOn = (a, b) => a && b && a.vid === b.vid && Math.abs(videoTime(a, b.t) - (b.vfrom || 0)) < 1 && (a.vol ?? VOL) === (b.vol ?? VOL);
   const RAMP = Math.round(0.01 * sr);
   for (const { s, buf, vol, end, prev, next } of used) {
-    const a = Math.round(s.t / 1000 * sr), b = Math.min(n, Math.round(end / 1000 * sr)), off = Math.round((s.vfrom || 0) / 1000 * sr) - a;
-    const fadeIn = !goesOn(prev, s), fadeOut = !goesOn(s, next);
+    const a = Math.round(s.t / 1000 * sr), off = Math.round((s.vfrom || 0) / 1000 * sr) - a;
+    // the segment's end, or the trim end if it comes first (a 10 ms fade there, as at any cut)
+    let b = Math.min(n, Math.round(end / 1000 * sr));
+    if (s.vto != null) b = Math.min(b, Math.round(s.vto / 1000 * sr) - off);
+    if (b <= a) continue;
+    const fadeIn = !goesOn(prev, s), fadeOut = !goesOn(s, next) || b < Math.round(end / 1000 * sr);
     for (let c = 0; c < ch; c++) {
       const src = buf.getChannelData(Math.min(c, buf.numberOfChannels - 1)), d = data[c];
       for (let i = a; i < b; i++) {
@@ -286,7 +299,7 @@ export function mixAudio({ voice, voiceStart = 0, edit, sounds, lengthMs, sample
   return out;
 }
 // A key that changes when the mix would (the editor re-mixes only then).
-export const soundKey = (edit) => JSON.stringify(segments(edit).map((s) => [s.t, s.vid || 0, s.vfrom || 0, s.vol ?? VOL]));
+export const soundKey = (edit) => JSON.stringify(segments(edit).map((s) => [s.t, s.vid || 0, s.vfrom || 0, s.vto ?? -1, s.vol ?? VOL]));
 
 // The topmost image on screen at t under the point (fx, fy in frame fractions), or null. Front before back.
 export function hitImage(edit, t, fx, fy, bitmaps) {

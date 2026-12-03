@@ -3,16 +3,16 @@
 // and the strips move under it: drag to scrub, tap a block to edit it below the strips, drag a selected block to move
 // it. The edit (edit.js) is saved with the take on every change; "רנדר" makes the video offline (render.js).
 // Text in Hebrew; values from the take are set with textContent.
-import { readTake, PoseTrack } from "./take.js?v=8";
-import { FaceRig } from "./mapping.js?v=8";
-import { BG } from "./avatar.js?v=8";
-import { newEdit, checkEdit, newId, sceneAt, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS } from "./edit.js?v=8";
-import { renderTake, support, SIZES } from "./render.js?v=8";
-import { BodyRig } from "./body.js?v=8";
-import { processVoice, voiceKey } from "./voice.js?v=8";
+import { readTake, PoseTrack } from "./take.js?v=9";
+import { FaceRig } from "./mapping.js?v=9";
+import { BG } from "./avatar.js?v=9";
+import { newEdit, checkEdit, newId, sceneAt, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS } from "./edit.js?v=9";
+import { renderTake, support, SIZES } from "./render.js?v=9";
+import { BodyRig } from "./body.js?v=9";
+import { processVoice, voiceKey } from "./voice.js?v=9";
 import { composite, decode, mediaIds, hitImage, hitVideo, shownAt, segAt, videoNeeds, mixAudio, soundKey, layoutOf,
-         SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS } from "./layers.js?v=8";
-import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=8";
+         SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd } from "./layers.js?v=9";
+import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=9";
 
 const $ = (id) => document.getElementById(id);
 const fmtT = (ms) => {
@@ -262,10 +262,10 @@ export function createEditor(ctx) {
     for (const e of edit.effects) item(1, e.id, e.t, e.dur * k, EFFECTS[e.type]?.name + (e.dir && (e.type === "enter" || e.type === "exit") ? " " + DIRS[e.dir] : ""), "#FF8FCF");
     // background: segments to the next change
     const bgs = [...edit.bg].sort((a, b) => a.t - b.t);
-    const segs = [{ id: "bg0", t: 0, color: edit.bg0, img: edit.bg0img, vid: edit.bg0vid, layout: edit.bg0layout }, ...bgs];
+    const segs = [{ id: "bg0", t: 0, color: edit.bg0, img: edit.bg0img, vid: edit.bg0vid, layout: edit.bg0layout, vto: edit.bg0vto }, ...bgs];
     segs.forEach((b, i) => {
       const end = segs[i + 1]?.t ?? dur;
-      const name = b.vid ? (S.videos.get(b.vid) ? "🎬 " + LAYOUTS[layoutOf(b)] : "⚠ וידאו חסר") : b.img ? "🖼 תמונה"
+      const name = b.vid ? (S.videos.get(b.vid) ? "🎬 " + LAYOUTS[layoutOf(b)] + (b.vto != null ? " ✂" : "") : "⚠ וידאו חסר") : b.img ? "🖼 תמונה"
         : COLORS.find((x) => x.color.toLowerCase() === b.color.toLowerCase())?.name || b.color;
       withThumb(item(2, b.id, b.t, (end - b.t) * k, name, b.color, light(b.color) ? "#16101C" : "#FFF6EE"), b.vid || b.img);
     });
@@ -365,10 +365,7 @@ export function createEditor(ctx) {
     const before = snap(), t = Math.round(S.tv), { cur: seg } = segAt(S.edit, t);
     let b;
     if (seg.vid) { // a change while a video plays: the same video goes on (to change the layout mid-video)
-      b = { id: newId(), t, color: seg.color, fade: 0, vid: seg.vid, vfrom: Math.round((seg.vfrom || 0) + t - seg.t),
-            layout: layoutOf(seg) === "full" ? "split" : "full", fit: seg.fit, vol: seg.vol ?? VOL,
-            vx: seg.vx, vy: seg.vy, vw: seg.vw };
-      for (const k of Object.keys(b)) if (b[k] === undefined) delete b[k];
+      b = { ...goOn(seg, t), layout: layoutOf(seg) === "full" ? "split" : "full" };
     } else {
       const cur = sceneAt(S.edit, S.tv, stage).bg.toLowerCase();
       const color = (COLORS.find((c) => c.color.toLowerCase() !== cur && c.color !== BG) || COLORS[1]).color;
@@ -376,6 +373,14 @@ export function createEditor(ctx) {
     }
     S.edit.bg.push(b); changed(before); select(b.id);
   };
+
+  // A new background change at t that goes on with segment seg's video from where it is (same trim end, sound, window).
+  function goOn(seg, t) {
+    const b = { id: newId(), t, color: seg.color, fade: 0, vid: seg.vid, vfrom: Math.round(videoTime(seg, t)), vto: seg.vto,
+                vend: seg.vend, layout: layoutOf(seg), fit: seg.fit, vol: seg.vol ?? VOL, vx: seg.vx, vy: seg.vy, vw: seg.vw };
+    for (const k of Object.keys(b)) if (b[k] === undefined) delete b[k];
+    return b;
+  }
 
   // The panel under the strips for the selected block.
   function chips(label, values, current, set) {
@@ -616,7 +621,7 @@ export function createEditor(ctx) {
       const got = await pickVideo();
       if (!got || !S) return;
       const before = snap();
-      it.vid = got.id; it.vfrom = 0; it.img = undefined; it.kb = undefined;
+      it.vid = got.id; it.vfrom = 0; it.vto = undefined; it.vend = undefined; it.img = undefined; it.kb = undefined;
       if (!it.layout) it.layout = "full";
       if (it.vol === undefined) it.vol = VOL;
       changed(before); sheet();
@@ -624,7 +629,7 @@ export function createEditor(ctx) {
     row.append(b);
     if (it.vid) {
       const x = el("button", "", "✕ בלי וידאו");
-      x.onclick = () => { const before = snap(); for (const k of ["vid", "vfrom", "layout", "vol", "vx", "vy", "vw", "fit"]) it[k] = undefined; changed(before); sheet(); };
+      x.onclick = () => { const before = snap(); for (const k of ["vid", "vfrom", "vto", "vend", "layout", "vol", "vx", "vy", "vw", "fit"]) it[k] = undefined; changed(before); sheet(); };
       row.append(x);
     }
     return wrap;
@@ -641,9 +646,38 @@ export function createEditor(ctx) {
     }));
     if (layoutOf(it) !== "corner") out.push(chips("התאמה", [["cover", "ממלא"], ["contain", "כולו"]], it.fit === "contain" ? "contain" : "cover", (v) => { it.fit = v; }));
     else out.push(el("p", "ed-tip", "גוררים את חלון הווידאו על המסך, וצובטים בשתי אצבעות כדי לשנות את הגודל."));
-    out.push(slider("מאיפה בווידאו", 0, Math.max(100, Math.floor(src.ms / 100) * 100), 100, it.vfrom || 0, (v) => { it.vfrom = v; }, null, (v) => fmtT(v)));
-    if (src.ms - (it.vfrom || 0) < (segAt(S.edit, it.t).end === Infinity ? S.dur : segAt(S.edit, it.t).end) - it.t)
-      out.push(el("p", "ed-tip", "הווידאו נגמר לפני הקטע: התמונה האחרונה נשארת עד סוף הקטע, בלי קול."));
+    // the trim (version 9): where in the video the clip starts and ends; the slider moves the playhead to that frame
+    const max = Math.max(100, Math.floor(src.ms / 100) * 100), seg = segAt(S.edit, it.t), segEnd = seg.end === Infinity ? S.dur : seg.end;
+    const show = (v) => { if (!S.playing) seek(Math.min(segEnd, Math.max(it.t, it.t + v - (it.vfrom || 0))), true); };
+    const from = slider("מאיפה בווידאו", 0, max, 100, it.vfrom || 0, (v) => {
+      it.vfrom = Math.min(v, (it.vto ?? max) - 100); show(it.vfrom);
+    }, null, (v) => fmtT(Math.min(v, (it.vto ?? max) - 100)));
+    const to = slider("עד איפה בווידאו", 0, max, 100, Math.min(it.vto ?? max, max), (v) => {
+      v = Math.max(v, (it.vfrom || 0) + 100);
+      it.vto = v >= max ? undefined : v; show(v - 1);
+    }, null, (v) => (v >= max ? "עד הסוף" : fmtT(Math.max(v, (it.vfrom || 0) + 100))));
+    for (const w of [from, to]) w.querySelector("input").addEventListener("change", () => S && sheet());
+    out.push(from, to);
+    const clip = clipEnd(it, src.ms) - (it.vfrom || 0), room = segEnd - it.t;
+    const secs = (ms) => (ms / 1000).toFixed(1);
+    out.push(el("p", "ed-tip", `אורך הקטע מהווידאו: ${secs(clip)} ש׳` + (clip < room - 50 ? `, והקטע ברצועה ארוך יותר (${secs(room)} ש׳).` : ".")));
+    if (clip < room - 50) out.push(chips("כשהקטע נגמר", [["freeze", "התמונה האחרונה נשארת"], ["hide", "הווידאו נעלם"]],
+      it.vend === "hide" ? "hide" : "freeze", (v) => { it.vend = v === "hide" ? "hide" : undefined; }));
+    // cut at the playhead: a new segment from there that goes on with the same video; its start can then skip ahead
+    const cutRow = el("div", "ed-field"), cutChips = el("div", "chips"), cut = el("button", "", "✂ חתוך כאן");
+    cut.onclick = () => { // the playhead can move after the panel opened, so it is checked on the tap
+      pause();
+      const t = Math.round(S.tv), now = segAt(S.edit, t).cur;
+      if (now.id !== it.id || t <= it.t + 100 || t >= segEnd - 100) { ctx.say("קודם להזיז את הסמן לנקודה בתוך הקטע הזה, ואז ✂.", true); return; }
+      const before = snap(), b = goOn(it, t);
+      S.edit.bg.push(b); changed(before); select(b.id);
+      ctx.say("נחתך. בחלק החדש: \"מאיפה בווידאו\" קדימה = דילוג על קטע, ואפשר גם פריסה אחרת.");
+      setTimeout(() => ctx.say(""), 6000);
+    };
+    cutChips.append(cut);
+    cutRow.append(el("span", "ed-lbl2", "חיתוך"), cutChips);
+    out.push(cutRow);
+    out.push(el("p", "ed-tip", "✂ חותך את הקטע בנקודת הסמן. כדי לחתוך החוצה קטע מהאמצע: לחתוך, ובחלק השני להזיז את \"מאיפה בווידאו\" קדימה."));
     if (src.audio) out.push(slider("עוצמת הקול", 0, 100, 5, Math.round((it.vol ?? VOL) * 100), (v) => { it.vol = v / 100; }, ["🔇", "🔊"], (v) => `${v}%`));
     return out;
   }

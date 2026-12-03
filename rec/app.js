@@ -3,19 +3,19 @@
 // (play, share, save, delete) -> "נגן מחדש" drives Eliran from the file, and can record that to a new video ->
 // "ערוך" opens the timeline editor on the take (editor.js), which renders the edit offline to an MP4 (render.js).
 // Text in Hebrew; values from files are set with textContent.
-import { createStage } from "./avatar.js?v=8";
-import { createTracker } from "./tracking.js?v=8";
-import { FaceRig } from "./mapping.js?v=8";
-import { startRecording, pickType, frameDrawn } from "./recorder.js?v=8";
-import { TakeWriter, readTake, createReplay, EXT } from "./take.js?v=8";
-import { createEditor } from "./editor.js?v=8";
-import { mediaIds } from "./layers.js?v=8";
-import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=8";
-import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=8";
+import { createStage } from "./avatar.js?v=9";
+import { createTracker } from "./tracking.js?v=9";
+import { FaceRig } from "./mapping.js?v=9";
+import { startRecording, pickType, frameDrawn } from "./recorder.js?v=9";
+import { TakeWriter, readTake, createReplay, EXT } from "./take.js?v=9";
+import { createEditor } from "./editor.js?v=9";
+import { mediaIds } from "./layers.js?v=9";
+import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=9";
+import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=9";
 
 // Must match <meta name="rec-version"> in index.html. A different value = the phone mixed cached files from two
 // versions: reload once with a fresh URL (index.html then comes fresh and asks for matching files).
-const REC_VERSION = "8";
+const REC_VERSION = "9";
 if (document.querySelector('meta[name="rec-version"]')?.content !== REC_VERSION) {
   const key = "rec-reload-" + REC_VERSION;
   if (!sessionStorage.getItem(key)) {

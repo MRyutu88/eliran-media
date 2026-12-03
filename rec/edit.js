@@ -25,9 +25,13 @@
 //     image: vid (media id, IndexedDB "media:<id>" with kind "video"), vfrom (ms into the video at the segment start),
 //     layout "full"|"split"|"corner", fit (as for images, full/split), vol (0..1, default 0.5), vx/vy/vw (the corner
 //     window: center as frame fractions, width as a frame-width fraction); for the start segment bg0vid, bg0vfrom, …
-//     After the video's end its last frame stays (silent) until the next change. }
+//     After the video's end its last frame stays (silent) until the next change.
+//     Since page version 9 (the trim, optional fields): vto = ms into the video where the clip ends (absent = the
+//     video's end); vend "hide" = after the clip's end the video is not drawn (the segment color shows, Eliran stays
+//     in his layout box), absent = "freeze" (the last frame stays, silent). bg0vto / bg0vend for the start segment.
+//     "✂ חתוך כאן" in the editor = a new change at the playhead that goes on with the same video (vfrom = where it is). }
 // A new optional field = same version; a changed meaning = version 2 (readers refuse newer versions).
-import { BG } from "./avatar.js?v=8";
+import { BG } from "./avatar.js?v=9";
 
 export const EDIT_VERSION = 1;
 
