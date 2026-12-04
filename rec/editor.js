@@ -1,18 +1,20 @@
-// The editor on a take (docs/phone_recording.md, "Editor"): Eliran on top, four strips below (מצלמה / אפקטים / רקע / תמונות)
+// The editor on a take (docs/phone_recording.md, "Editor"): Eliran on top, five strips below (מצלמה / אפקטים / רקע / תמונות /
+// טקסט, the last since version 10)
 // like CapCut (the layout the user picked, 25.11). Time runs right to left (Hebrew), the playhead stays in the middle
 // and the strips move under it: drag to scrub, tap a block to edit it below the strips, drag a selected block to move
 // it. The edit (edit.js) is saved with the take on every change; "רנדר" makes the video offline (render.js).
 // Text in Hebrew; values from the take are set with textContent.
-import { readTake, PoseTrack } from "./take.js?v=9";
-import { FaceRig } from "./mapping.js?v=9";
-import { BG } from "./avatar.js?v=9";
-import { newEdit, checkEdit, newId, sceneAt, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS } from "./edit.js?v=9";
-import { renderTake, support, SIZES } from "./render.js?v=9";
-import { BodyRig } from "./body.js?v=9";
-import { processVoice, voiceKey } from "./voice.js?v=9";
+import { readTake, PoseTrack } from "./take.js?v=10";
+import { FaceRig } from "./mapping.js?v=10";
+import { BG } from "./avatar.js?v=10";
+import { newEdit, checkEdit, newId, sceneAt, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS } from "./edit.js?v=10";
+import { renderTake, support, SIZES } from "./render.js?v=10";
+import { BodyRig } from "./body.js?v=10";
+import { processVoice, voiceKey } from "./voice.js?v=10";
 import { composite, decode, mediaIds, hitImage, hitVideo, shownAt, segAt, videoNeeds, mixAudio, soundKey, layoutOf,
-         SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd } from "./layers.js?v=9";
-import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=9";
+         SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS } from "./layers.js?v=10";
+import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS } from "./text.js?v=10";
+import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=10";
 
 const $ = (id) => document.getElementById(id);
 const fmtT = (ms) => {
@@ -20,7 +22,7 @@ const fmtT = (ms) => {
   return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`;
 };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const ROW = { camera: 0, effects: 1, bg: 2, media: 3 };
+const ROW = { camera: 0, effects: 1, bg: 2, media: 3, text: 4 };
 const RULER = 18, ROW_H = 34;
 const light = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); return r * 0.3 + g * 0.59 + b * 0.11 > 150; };
 
@@ -34,7 +36,7 @@ export function createEditor(ctx) {
   const ui = {
     root: $("editor"), title: $("ed-title"), play: $("ed-play"), time: $("ed-time"), undo: $("ed-undo"),
     zin: $("ed-zin"), zout: $("ed-zout"), set: $("ed-set"), tl: $("ed-tl"), content: $("ed-content"), add: $("ed-add"),
-    addCam: $("ed-add-cam"), addFx: $("ed-add-fx"), addBg: $("ed-add-bg"), addImg: $("ed-add-img"), pick: $("ed-pick"),
+    addCam: $("ed-add-cam"), addFx: $("ed-add-fx"), addBg: $("ed-add-bg"), addImg: $("ed-add-img"), addText: $("ed-add-text"), pick: $("ed-pick"),
     pickVid: $("ed-pick-vid"),
     comp: $("ed-comp"),
     sheet: $("ed-sheet"), shTitle: $("ed-sh-title"), shBody: $("ed-sh-body"), shHere: $("ed-sh-here"),
@@ -60,6 +62,7 @@ export function createEditor(ctx) {
           playing: false, sel: null, undo: [], buffer: null, raw: null, voiceKey: null, src: null, rendering: false,
           bmp: new Map(), thumbs: new Map(), videos: new Map(), sounds: new Map(), mix: null, mixKey: null, notes: new Map() };
     await loadMedia(mediaIds(edit));
+    await Promise.race([loadFonts(), new Promise((r) => setTimeout(r, 4000))]); // local files; a slow one draws later
     if (data.audio) {
       try {
         const ac = ctx.getAudio(); await ac.resume();
@@ -235,7 +238,7 @@ export function createEditor(ctx) {
       tick.style.right = `${t * k}px`;
       ruler.append(tick);
     }
-    const rows = ["camera", "effects", "bg", "media"].map((name) => {
+    const rows = ["camera", "effects", "bg", "media", "text"].map((name) => {
       const r = el("div", "ed-row"); r.style.top = `${RULER + ROW[name] * ROW_H}px`; c.append(r); return r;
     });
     const item = (row, id, t, w, label, bg, fg) => {
@@ -274,6 +277,11 @@ export function createEditor(ctx) {
       const it = item(3, m.id, m.t, m.dur * k, m.layer === "back" ? "🖼 מאחור" : "🖼", "#3DD9C9", "#16101C");
       withThumb(it, m.img);
       if (!S.bmp.get(m.img)) it.textContent = "⚠ חסרה";
+    }
+    // texts: the first line, on the text's own color (the box color for box / highlight)
+    for (const x of edit.texts) {
+      const c = x.color || TEXT_STYLES[x.style]?.color || "#FFF6EE";
+      item(4, x.id, x.t, x.dur * k, "T " + (String(x.text || "").split("\n")[0] || "…"), c, light(c) ? "#16101C" : "#FFF6EE");
     }
     place();
     ui.undo.disabled = !S.undo.length;
@@ -324,13 +332,15 @@ export function createEditor(ctx) {
       },
     });
     return e.camera.find((x) => x.id === id) || e.effects.find((x) => x.id === id) || e.bg.find((x) => x.id === id)
-      || e.media.find((x) => x.id === id) || null;
+      || e.media.find((x) => x.id === id) || e.texts.find((x) => x.id === id) || null;
   }
   const kindOf = (id) => (id === "cam0" || S.edit.camera.some((x) => x.id === id) ? "camera"
-    : S.edit.effects.some((x) => x.id === id) ? "effects" : S.edit.media.some((x) => x.id === id) ? "media" : "bg");
+    : S.edit.effects.some((x) => x.id === id) ? "effects" : S.edit.media.some((x) => x.id === id) ? "media"
+    : S.edit.texts.some((x) => x.id === id) ? "text" : "bg");
+  const onTop = (id) => !!id && (S.edit.media.some((x) => x.id === id) || S.edit.texts.some((x) => x.id === id));
   function select(id) {
     if (S) S.sel = id;
-    const m = id && S?.edit.media.find((x) => x.id === id);
+    const m = id && (S?.edit.media.find((x) => x.id === id) || S?.edit.texts.find((x) => x.id === id));
     if (m && !S.playing && (S.tv < shownAt(m) || S.tv > m.t + m.dur - 260)) seek(Math.min(shownAt(m), m.t + m.dur), true);
     ui.sheet.hidden = !id;
     ui.add.hidden = !!id;
@@ -341,7 +351,7 @@ export function createEditor(ctx) {
   ui.shDel.onclick = () => {
     const id = S.sel; if (!id || id === "cam0" || id === "bg0") return;
     const before = snap();
-    for (const list of [S.edit.camera, S.edit.effects, S.edit.bg, S.edit.media]) { const i = list.findIndex((x) => x.id === id); if (i >= 0) list.splice(i, 1); }
+    for (const list of [S.edit.camera, S.edit.effects, S.edit.bg, S.edit.media, S.edit.texts]) { const i = list.findIndex((x) => x.id === id); if (i >= 0) list.splice(i, 1); }
     S.sel = null; changed(before); select(null);
   };
   ui.shHere.onclick = () => {
@@ -458,6 +468,9 @@ export function createEditor(ctx) {
         chips("שכבה", [["front", "לפני אלירן"], ["back", "מאחורי אלירן"]], it.layer === "back" ? "back" : "front", (v) => { it.layer = v; }),
         el("p", "ed-tip", "אפשר גם לגרור את התמונה על המסך, ולצבוט בשתי אצבעות כדי לשנות את הגודל."),
       );
+    } else if (kind === "text") {
+      ui.shTitle.textContent = `טקסט · ${at}`;
+      body.append(...textFields(it));
     } else {
       ui.shTitle.textContent = `רקע · ${at}`;
       body.append(videoField(it));
@@ -698,12 +711,85 @@ export function createEditor(ctx) {
     S.edit.media.push(m); changed(before); select(m.id);
   };
 
+  // ---- texts and titles (version 10, text.js) --------------------------------------------------------------------
+  // "+ טקסט": a title at the playhead, 3 s, typed in, at the top; the panel opens with the words selected, so typing
+  // replaces them at once.
+  ui.addText.onclick = () => {
+    if (!S || S.rendering) return;
+    pause();
+    const t = Math.round(Math.min(S.tv, Math.max(0, S.dur - 500))), before = snap(), st = TEXT_STYLES.title;
+    const x = { id: newId(), t, dur: Math.max(500, Math.min(3000, S.dur - t)), text: "כותרת", style: "title", font: st.font,
+                color: st.color, size: st.size, x: TEXT_SPOTS.top.x, y: TEXT_SPOTS.top.y, rot: 0, anim: "pop", layer: "front" };
+    S.edit.texts.push(x); changed(before); select(x.id);
+    const ta = ui.shBody.querySelector("textarea");
+    if (ta) { ta.focus(); ta.select(); }
+  };
+  function textFields(it) {
+    const out = [];
+    // the words: every keystroke shows at once; one undo step per editing session (focus -> blur)
+    const wrap = el("div", "ed-field"), ta = el("textarea", "ed-text");
+    ta.dir = "auto"; ta.rows = 2; ta.value = it.text || ""; ta.placeholder = "מה לכתוב? (Enter = שורה חדשה)";
+    let before = null;
+    ta.onfocus = () => { before = snap(); pause(); };
+    ta.oninput = () => {
+      if (!before) before = snap();
+      it.text = ta.value; S.edit.updated = Date.now(); showSaved("dirty");
+      if (S.tv < shownAt(it) || S.tv > it.t + it.dur - 260) seek(Math.min(shownAt(it), it.t + it.dur)); // keep it whole on screen
+      draw();
+    };
+    ta.onblur = () => { if (before && before !== snap()) changed(before); before = null; };
+    wrap.append(el("span", "ed-lbl2", "טקסט"), ta);
+    out.push(wrap);
+    out.push(chips("סגנון", Object.entries(TEXT_STYLES).map(([k, v]) => [k, v.name]), it.style, (v) => {
+      const d = TEXT_STYLES[v]; it.style = v; it.font = d.font; it.color = d.color; it.size = d.size;
+    }));
+    const fw = el("div", "ed-field"), fr = el("div", "chips");
+    fw.append(el("span", "ed-lbl2", "גופן"), fr);
+    for (const [k, f] of Object.entries(FONTS)) {
+      const b = el("button", "", f.name);
+      b.style.fontFamily = `"${f.family}", system-ui`; b.style.fontWeight = f.weight; if (k === "karantina") b.style.fontSize = "19px";
+      b.setAttribute("aria-pressed", String(it.font === k));
+      b.onclick = () => { const bf = snap(); it.font = k; changed(bf); sheet(); };
+      fr.append(b);
+    }
+    out.push(fw);
+    const cw = el("div", "ed-field"), cr = el("div", "ed-swatches");
+    cw.append(el("span", "ed-lbl2", it.style === "box" ? "צבע התיבה" : it.style === "mark" ? "צבע המרקר" : "צבע"), cr);
+    for (const c of TEXT_COLORS) {
+      const b = el("button", "sw");
+      b.style.background = c.color;
+      b.title = b.ariaLabel = c.name;
+      b.setAttribute("aria-pressed", String(c.color.toLowerCase() === String(it.color).toLowerCase()));
+      b.onclick = () => { const bf = snap(); it.color = c.color; changed(bf); sheet(); };
+      cr.append(b);
+    }
+    out.push(cw);
+    const spot = Object.keys(TEXT_SPOTS).find((k) => Math.abs(TEXT_SPOTS[k].x - it.x) < 0.01 && Math.abs(TEXT_SPOTS[k].y - it.y) < 0.01) ?? null;
+    out.push(
+      slider("גודל", 0.025, 0.3, 0.005, it.size, (v) => { it.size = v; }, ["קטן", "גדול"]),
+      chips("משך", [[1000, "1 ש׳"], [2000, "2 ש׳"], [3000, "3 ש׳"], [5000, "5 ש׳"], [8000, "8 ש׳"], [Math.max(500, S.dur - it.t), "עד הסוף"]],
+        it.dur, (v) => { it.dur = v; }),
+      chips("כניסה", Object.entries(TEXT_ANIMS), it.anim, (v) => {
+        it.anim = v; if (v === "slide" && !it.dir) it.dir = "right";
+        if (!S.playing) seek(Math.min(shownAt(it), it.t + it.dur), true); // show it whole (typing takes longer)
+      }),
+    );
+    if (it.anim === "slide") out.push(chips("כיוון", Object.entries(SLIDE_DIRS), it.dir, (v) => { it.dir = v; }));
+    out.push(
+      chips("מיקום", Object.entries(TEXT_SPOTS).map(([k, v]) => [k, v.name]), spot, (v) => { it.x = TEXT_SPOTS[v].x; it.y = TEXT_SPOTS[v].y; }),
+      slider("סיבוב", -30, 30, 1, it.rot || 0, (v) => { it.rot = v; }, ["↺", "↻"]),
+      chips("שכבה", [["front", "לפני אלירן"], ["back", "מאחורי אלירן"]], it.layer === "back" ? "back" : "front", (v) => { it.layer = v; }),
+      el("p", "ed-tip", "אפשר גם לגרור את הטקסט על המסך, ולצבוט בשתי אצבעות כדי לשנות את הגודל."),
+    );
+    return out;
+  }
+
   // The preview: background, images behind, Eliran, images in front (layers.js), drawn after every stage render.
   let g2 = null;
   function drawn() {
     if (!S || S.rendering) return;
     g2 ??= ui.comp.getContext("2d", { alpha: false });
-    const sel = S.sel && (S.edit.media.some((m) => m.id === S.sel) || kindOf(S.sel) === "bg") ? S.sel : null;
+    const sel = S.sel && (onTop(S.sel) || kindOf(S.sel) === "bg") ? S.sel : null;
     composite(g2, ui.comp.width, ui.comp.height, S.edit, S.tv, stage.renderer.domElement, S.bmp, { sel }, S.videos);
   }
   // On the preview: tap an image to select it, drag it to move, pinch to resize (the selected image). The gestures
@@ -719,10 +805,10 @@ export function createEditor(ctx) {
       const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
       // an image first, then the corner video (version 8); else the selected one of them goes on moving
       const hitM = hitImage(S.edit, S.tv, fx, fy, S.bmp), hitV = !hitM && hitVideo(S.edit, S.tv, fx, fy, S.videos);
-      const selM = S.edit.media.find((x) => x.id === S.sel);
+      const selM = S.edit.media.find((x) => x.id === S.sel) || S.edit.texts.find((x) => x.id === S.sel);
       const selV = !selM && S.sel && kindOf(S.sel) === "bg" && segAt(S.edit, S.tv).cur.id === S.sel && layoutOf(find(S.sel)) === "corner";
       let m = null, keys = null;
-      if (hitM || (!hitV && selM)) { m = hitM || selM; keys = ["x", "y", "w"]; }
+      if (hitM || (!hitV && selM)) { m = hitM || selM; keys = ["x", "y", m.text != null ? "size" : "w"]; }
       else if (hitV || selV) {
         m = find(hitV ? hitV.id : S.sel); keys = ["vx", "vy", "vw"];
         for (const k of keys) m[k] ??= CORNER[k];
@@ -731,7 +817,8 @@ export function createEditor(ctx) {
       pause();
       if (m.id !== S.sel) select(m.id);
       const [kx, ky, kw] = keys;
-      gest = { m, kx, ky, kw, before: snap(), x0: e.clientX, y0: e.clientY, mx: m[kx], my: m[ky], w0: m[kw], d0: 0, moved: false };
+      const [lo, hi] = kw === "size" ? [0.025, 0.4] : [0.08, 1.5];
+      gest = { m, kx, ky, kw, lo, hi, before: snap(), x0: e.clientX, y0: e.clientY, mx: m[kx], my: m[ky], w0: m[kw], d0: 0, moved: false };
     } else if (gest && pts.size === 2) {
       const [a, b] = [...pts.values()];
       gest.d0 = Math.hypot(a.x - b.x, a.y - b.y); gest.w0 = gest.m[gest.kw];
@@ -743,7 +830,7 @@ export function createEditor(ctx) {
     const m = gest.m, r = ui.comp.getBoundingClientRect();
     if (pts.size >= 2 && gest.d0 > 0) {
       const [a, b] = [...pts.values()];
-      m[gest.kw] = Math.round(Math.min(1.5, Math.max(0.08, gest.w0 * Math.hypot(a.x - b.x, a.y - b.y) / gest.d0)) * 1000) / 1000;
+      m[gest.kw] = Math.round(Math.min(gest.hi, Math.max(gest.lo, gest.w0 * Math.hypot(a.x - b.x, a.y - b.y) / gest.d0)) * 1000) / 1000;
     } else if (pts.size === 1) {
       const dx = e.clientX - gest.x0, dy = e.clientY - gest.y0;
       if (!gest.moved && Math.hypot(dx, dy) < 6) return;

@@ -29,9 +29,15 @@
 //     Since page version 9 (the trim, optional fields): vto = ms into the video where the clip ends (absent = the
 //     video's end); vend "hide" = after the clip's end the video is not drawn (the segment color shows, Eliran stays
 //     in his layout box), absent = "freeze" (the last frame stays, silent). bg0vto / bg0vend for the start segment.
-//     "✂ חתוך כאן" in the editor = a new change at the playhead that goes on with the same video (vfrom = where it is). }
+//     "✂ חתוך כאן" in the editor = a new change at the playhead that goes on with the same video (vfrom = where it is).
+//     Since page version 10 (optional field, text.js, layers.js):
+//     texts:   [{id, t, dur, text, style, font, color, size, x, y, rot, anim, dir?, layer}]  text shown from t for dur ms:
+//              text (lines split by "\n", long lines wrap), style "title"|"box"|"mark"|"plain", font "karantina"|"rubik"|
+//              "suez"|"fredoka", color "#rrggbb" (the letters, or the box / highlight for box and mark), size = font size
+//              as a fraction of the frame width, x/y/rot as for images, anim as for images or "type" (letter by letter),
+//              layer "front"|"back". Texts are drawn above the images of the same layer. }
 // A new optional field = same version; a changed meaning = version 2 (readers refuse newer versions).
-import { BG } from "./avatar.js?v=9";
+import { BG } from "./avatar.js?v=10";
 
 export const EDIT_VERSION = 1;
 
@@ -55,15 +61,16 @@ export const newId = () => Date.now().toString(36) + (seq++).toString(36);
 export function newEdit(take) {
   const shot = take?.header?.settings?.framing === "close" ? "close" : "body";
   return { format: "eliran-edit", version: EDIT_VERSION, updated: Date.now(),
-           cam0: { shot, zoom: 1, panX: 0, panY: 0 }, camera: [], effects: [], bg0: BG, bg: [], media: [] };
+           cam0: { shot, zoom: 1, panX: 0, panY: 0 }, camera: [], effects: [], bg0: BG, bg: [], media: [], texts: [] };
 }
 export function checkEdit(e) {
   if (!e || e.format !== "eliran-edit") return null;
   if (e.version > EDIT_VERSION) throw new Error("edit-too-new");
   e.media ??= [];
+  e.texts ??= [];
   return e;
 }
-export const isEmpty = (e) => !e.camera.length && !e.effects.length && !e.bg.length && !e.media?.length && !e.bg0img && !e.bg0vid;
+export const isEmpty = (e) => !e.camera.length && !e.effects.length && !e.bg.length && !e.media?.length && !e.texts?.length && !e.bg0img && !e.bg0vid;
 
 // ---- easing -------------------------------------------------------------------------------------------------
 const clamp01 = (x) => Math.min(1, Math.max(0, x));

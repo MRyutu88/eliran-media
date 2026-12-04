@@ -7,15 +7,20 @@
 // the caller has set to the right time first (videoNeeds: the editor asks without waiting, the render waits).
 // Layouts per segment: "full" (the video on the whole frame, Eliran over it), "split" (video in the top half, Eliran in
 // the bottom half on the segment color), "corner" (a small window in front of Eliran, dragged like an image).
-import { BG } from "./avatar.js?v=9";
-import { drawVideo } from "./video.js?v=9";
+import { BG } from "./avatar.js?v=10";
+import { drawVideo } from "./video.js?v=10";
+import { textCanvas, charCount, REF } from "./text.js?v=10";
 
 export const MAX_SIDE = 2048; // decode size cap: enough for 1080x1920 with the slow zoom, small enough for a phone
 export const ANIMS = { pop: "צץ", slide: "החלקה", fade: "הופעה", cut: "חיתוך" };
+export const TEXT_ANIMS = { ...ANIMS, type: "הקלדה" }; // version 10: texts can also be typed in, letter by letter
 export const SLIDE_DIRS = { right: "מימין", left: "משמאל", up: "מלמעלה", down: "מלמטה" };
 export const SPOTS = { // position presets: the image center as a fraction of the frame (x from the left, y from the top)
   top: { name: "למעלה", x: 0.5, y: 0.22 }, mid: { name: "מרכז", x: 0.5, y: 0.45 }, low: { name: "למטה", x: 0.5, y: 0.78 },
   tr: { name: "פינה ימין", x: 0.74, y: 0.16 }, tl: { name: "פינה שמאל", x: 0.26, y: 0.16 },
+};
+export const TEXT_SPOTS = { // texts: centered, top / middle / bottom (the bottom clear of the Reels caption area)
+  top: { name: "למעלה", x: 0.5, y: 0.14 }, mid: { name: "מרכז", x: 0.5, y: 0.45 }, low: { name: "למטה", x: 0.5, y: 0.74 },
 };
 export const LAYOUTS = { full: "מלא", split: "מפוצל", corner: "בפינה" };
 export const CORNER = { vx: 0.72, vy: 0.2, vw: 0.46 }; // the corner window at first: center (frame fractions), width
@@ -152,13 +157,21 @@ function drawBackground(g, w, h, at, t, bitmaps, videos) {
 }
 
 // ---- images --------------------------------------------------------------------------------------------------
-// The state of image m at t, or null when it is not on screen: {alpha, scale, dx, dy} (dx/dy in frame fractions).
+// How long typing in a text takes: 55 ms a letter, at most 60% of its time and 2.5 s.
+const typeMs = (m) => Math.max(1, Math.min(charCount(m) * 55, m.dur * 0.6, 2500));
+// The state of image (or text) m at t, or null when it is not on screen: {alpha, scale, dx, dy} (dx/dy in frame fractions).
 function stateAt(m, t) {
   if (t < m.t || t > m.t + m.dur) return null;
   const inMs = Math.min(IN, m.dur / 2), outMs = Math.min(OUT, m.dur / 2);
   const a = t - m.t, b = m.t + m.dur - t;
-  const st = { alpha: 1, scale: 1, dx: 0, dy: 0 };
+  const st = { alpha: 1, scale: 1, dx: 0, dy: 0, chars: Infinity };
   const anim = m.anim || "pop";
+  if (anim === "type") { // letters appear one by one (typeMs), then the text fades out
+    const ms = typeMs(m);
+    if (a < ms) st.chars = Math.floor(charCount(m) * a / ms);
+    if (b < outMs) st.alpha = smooth(b / outMs);
+    return st;
+  }
   const step = (q, entering) => { // q = 1 fully shown, 0 gone
     if (anim === "pop") st.scale = Math.max(0.001, entering ? outBack(q) : outCubic(q));
     else if (anim === "fade") st.alpha = smooth(q);
@@ -211,6 +224,33 @@ function drawImage(g, w, h, m, st, bmp, selected) {
     g.restore();
   }
 }
+// ---- texts (version 10, text.js) -------------------------------------------------------------------------------
+// The text's box at full size in output pixels: {cx, cy, dw, dh} (dw/dh from its canvas, drawn for a REF-wide frame).
+function textBox(m, w, h) {
+  const c = textCanvas(m);
+  return { cx: (m.x ?? 0.5) * w, cy: (m.y ?? 0.45) * h, dw: c.w * w / REF, dh: c.h * w / REF };
+}
+function drawText(g, w, h, m, st, selected) {
+  const box = textBox(m, w, h), c = textCanvas(m, st.chars);
+  g.save();
+  g.globalAlpha = st.alpha;
+  g.translate(box.cx + st.dx * w, box.cy + st.dy * h);
+  g.rotate(((m.rot || 0) * Math.PI) / 180);
+  g.scale(st.scale, st.scale);
+  g.drawImage(c.canvas, -box.dw / 2, -box.dh / 2, box.dw, box.dh);
+  if (selected) {
+    g.setLineDash([w * 0.02, w * 0.012]); g.lineWidth = w * 0.006; g.strokeStyle = "#FFD23F"; g.globalAlpha = 1;
+    g.strokeRect(-box.dw / 2 - w * 0.01, -box.dh / 2 - w * 0.01, box.dw + w * 0.02, box.dh + w * 0.02);
+  }
+  g.restore();
+}
+function drawTexts(g, w, h, edit, t, layer, sel) {
+  for (const m of edit.texts || []) {
+    if ((m.layer === "back" ? "back" : "front") !== layer) continue;
+    const st = stateAt(m, t);
+    if (st) drawText(g, w, h, m, st, m.id === sel);
+  }
+}
 function drawImages(g, w, h, edit, t, bitmaps, layer, sel) {
   for (const m of edit.media || []) {
     if ((m.layer === "back" ? "back" : "front") !== layer) continue;
@@ -226,12 +266,14 @@ export function composite(g, w, h, edit, t, gl, bitmaps, opts = {}, videos = nul
   const at = segAt(edit, t), q = smooth(at.p);
   drawBackground(g, w, h, at, t, bitmaps, videos);
   drawImages(g, w, h, edit, t, bitmaps, "back", opts.sel);
+  drawTexts(g, w, h, edit, t, "back", opts.sel);
   const a = eliranBox(at.cur, w, h), b = at.prev ? eliranBox(at.prev, w, h) : a; // a fade between layouts moves the box
   const lerp = (k) => b[k] + (a[k] - b[k]) * q;
   g.drawImage(gl, lerp("x"), lerp("y"), lerp("w"), lerp("h"));
   if (at.prev && layoutOf(at.prev) === "corner") drawCorner(g, w, h, at.prev, t, videos, 1 - q, false);
   if (layoutOf(at.cur) === "corner") drawCorner(g, w, h, at.cur, t, videos, q, opts.sel === at.cur.id);
   drawImages(g, w, h, edit, t, bitmaps, "front", opts.sel);
+  drawTexts(g, w, h, edit, t, "front", opts.sel); // texts on top of everything
 }
 
 // The corner video under the point (fx, fy frame fractions) at t, or null: the segment shown then.
@@ -301,12 +343,14 @@ export function mixAudio({ voice, voiceStart = 0, edit, sounds, lengthMs, sample
 // A key that changes when the mix would (the editor re-mixes only then).
 export const soundKey = (edit) => JSON.stringify(segments(edit).map((s) => [s.t, s.vid || 0, s.vfrom || 0, s.vto ?? -1, s.vol ?? VOL]));
 
-// The topmost image on screen at t under the point (fx, fy in frame fractions), or null. Front before back.
+// The topmost image or text on screen at t under the point (fx, fy in frame fractions), or null. In drawing order
+// from the top: front texts, front images, back texts, back images.
 export function hitImage(edit, t, fx, fy, bitmaps) {
-  const list = [...(edit.media || [])];
-  const order = [...list.filter((m) => m.layer !== "back").reverse(), ...list.filter((m) => m.layer === "back").reverse()];
+  const imgs = [...(edit.media || [])], texts = [...(edit.texts || [])];
+  const front = (l) => l.filter((m) => m.layer !== "back").reverse(), back = (l) => l.filter((m) => m.layer === "back").reverse();
+  const order = [...front(texts), ...front(imgs), ...back(texts), ...back(imgs)];
   for (const m of order) {
-    const st = stateAt(m, t), box = st && boxOf(m, bitmaps?.get(m.img), 1, 1);
+    const st = stateAt(m, t), box = st && (m.text != null ? textBox(m, 1, 1) : boxOf(m, bitmaps?.get(m.img), 1, 1));
     if (!box) continue;
     // into the image's own frame (aspect 9:16 kept: x in widths, y in heights -> both in widths)
     const px = (fx - box.cx - st.dx), py = (fy - box.cy - st.dy) * 16 / 9;
@@ -317,4 +361,4 @@ export function hitImage(edit, t, fx, fy, bitmaps) {
   return null;
 }
 // When the image is fully on screen (for the editor: show it while it is being edited).
-export const shownAt = (m) => m.t + Math.min(IN, m.dur / 2) + 20;
+export const shownAt = (m) => m.t + (m.anim === "type" ? typeMs(m) : Math.min(IN, m.dur / 2)) + 20;

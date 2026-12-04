@@ -7,10 +7,11 @@
 // its sound is mixed with the voice (layers.js mixAudio, the same mix the editor plays).
 // Hat physics (spring bones) run on a fixed 1/60 s step from a settled start, so two renders give the same frames.
 import { Muxer, ArrayBufferTarget } from "mp4-muxer";
-import { sceneAt, applyScene } from "./edit.js?v=9";
-import { processVoice } from "./voice.js?v=9";
-import { composite, mixAudio, videoNeeds } from "./layers.js?v=9";
-import { audioOf } from "./video.js?v=9";
+import { sceneAt, applyScene } from "./edit.js?v=10";
+import { processVoice } from "./voice.js?v=10";
+import { composite, mixAudio, videoNeeds } from "./layers.js?v=10";
+import { audioOf } from "./video.js?v=10";
+import { loadFonts } from "./text.js?v=10";
 
 const PHYS_DT = 1 / 60, SETTLE = 90; // physics step; steps at the start pose before frame 0 so the hat is at rest
 export const SIZES = { "720": [720, 1280], "1080": [1080, 1920] };
@@ -54,6 +55,7 @@ export async function renderTake({ stage, pose, edit, take, opts, voice, bitmaps
   const bitrate = Math.round((w * h * fps) * (fps > 30 ? 0.12 : 0.16)); // ~8.8 Mbps 720p60, ~10 Mbps 1080p30
   const vcfg = await pickVideoConfig(w, h, fps, bitrate);
   if (!vcfg) throw new Error("no-h264");
+  if (edit.texts?.length) await loadFonts(); // texts (version 10) are drawn with the page's own fonts
 
   // ---- audio: the mic file decoded and processed, plus the background videos' sound, mixed on the take clock
   // (the voice shifted by audio.startMs after t0), cut to the video length

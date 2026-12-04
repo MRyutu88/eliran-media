@@ -84,7 +84,7 @@
   /* replay bar */
   #replay-bar { display: flex; flex-direction: column; gap: 8px; }
   #rp-title { margin: 0; text-align: center; font-weight: 600; }
-  /* editor (editor.js): Eliran on top, three strips, the panel of the selected block */
+  /* editor (editor.js): Eliran on top, five strips, the panel of the selected block */
   body.editing .controls, body.editing #cam, body.editing #status:empty { display: none; }
   #editor { padding: 6px 10px 10px; display: flex; flex-direction: column; gap: 8px; }
   .ed-bar { display: flex; align-items: center; gap: 6px; }
@@ -92,7 +92,7 @@
   #ed-play { background: var(--hot); color: var(--ink); font-weight: 700; min-width: 52px; }
   #ed-time { white-space: nowrap; direction: ltr; font: 13px ui-monospace, Consolas, monospace; color: var(--dim); }
   #ed-title { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
-  #ed-tl { position: relative; height: 156px; overflow: hidden; background: #110c16; border-radius: 10px; touch-action: none;
+  #ed-tl { position: relative; height: 190px; overflow: hidden; background: #110c16; border-radius: 10px; touch-action: none;
            user-select: none; -webkit-user-select: none; }
   #ed-content { position: absolute; top: 0; bottom: 0; right: 50%; will-change: transform; z-index: 1; }
   .ed-ruler { position: absolute; top: 0; height: 18px; left: 0; right: 0; }
@@ -127,7 +127,11 @@
   .ed-swatches { display: flex; flex-wrap: wrap; gap: 6px; }
   .ed-swatches .sw { width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 2px solid var(--line); }
   .ed-swatches .sw[aria-pressed="true"] { border-color: var(--hot); box-shadow: 0 0 0 2px var(--ink) inset; }
-  #ed-add button { padding: 11px 6px; font-size: 15px; }
+  #ed-add { gap: 6px; }
+  #ed-add button { padding: 11px 2px; font-size: 14px; white-space: nowrap; }
+  .ed-text { flex: 1; font: 16px/1.35 system-ui, sans-serif; background: #110c16; color: var(--cream); border: 1px solid var(--line);
+             border-radius: 10px; padding: 8px 10px; resize: vertical; min-height: 48px; }
+  .ed-text:focus { outline: 2px solid var(--hot); outline-offset: 0; }
   /* settings sheet (body.js extras): at the bottom, Eliran stays visible above it */
   #settings { position: fixed; inset-inline: 0; bottom: 0; max-height: 52dvh; z-index: 7; background: rgba(22,16,28,.97);
               border-top: 1px solid var(--line); border-radius: 16px 16px 0 0; display: flex; flex-direction: column;
@@ -235,7 +239,7 @@
   </div>
   <div id="ed-tl">
     <div id="ed-content"></div>
-    <div class="ed-names"><span>מצלמה</span><span>אפקטים</span><span>רקע</span><span>תמונות</span></div>
+    <div class="ed-names"><span>מצלמה</span><span>אפקטים</span><span>רקע</span><span>תמונות</span><span>טקסט</span></div>
     <div id="ed-head"></div>
   </div>
   <div id="ed-add" class="row">
@@ -243,6 +247,7 @@
     <button id="ed-add-fx">+ אפקט</button>
     <button id="ed-add-bg">+ רקע</button>
     <button id="ed-add-img">+ תמונה</button>
+    <button id="ed-add-text">+ טקסט</button>
     <input id="ed-pick" type="file" accept="image/*" hidden>
     <input id="ed-pick-vid" type="file" accept="video/mp4,video/quicktime,video/*" hidden>
   </div>
@@ -309,7 +314,7 @@
 <!-- REC_VERSION: bump it here, in app.js and in every local import ("?v=") on each publish (docs/phone_recording.md,
      "Updates and the phone's cache"). GitHub Pages lets the phone cache each file for 10 minutes; mixed old/new files
      crashed the page on "טוען…" (25.11). -->
-<meta name="rec-version" content="9">
+<meta name="rec-version" content="10">
 <script>
   // Boot guard: if the page code fails to load or crashes before it starts, say so (with a fresh reload) instead of
   // "טוען…" forever.
@@ -332,6 +337,6 @@
     setTimeout(function () { fail("לקח יותר מדי זמן, אולי אין אינטרנט"); }, 40000);
   })();
 </script>
-<script type="module" src="app.js?v=9" onerror="__recBootFail('קובץ חסר')"></script>
+<script type="module" src="app.js?v=10" onerror="__recBootFail('קובץ חסר')"></script>
 </body>
 </html>
