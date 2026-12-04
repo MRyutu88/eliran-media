@@ -1,4 +1,4 @@
-// Offline render of an edited take (docs/phone_recording.md, "Offline render"): time steps at exactly 1/fps, the pose
+// Offline render of an edited take (docs/rec/editor.md, "Offline render"): time steps at exactly 1/fps, the pose
 // from the performance file (take.js PoseTrack, interpolated), camera/effects/background from the edit (edit.js), one
 // WebGL render per frame, H.264 through WebCodecs VideoEncoder, the take's mic audio as AAC (AudioEncoder), muxed
 // into MP4 with mp4-muxer. Nothing depends on how fast the phone is: a slow phone takes longer, the file is the same.
@@ -7,11 +7,11 @@
 // its sound is mixed with the voice (layers.js mixAudio, the same mix the editor plays).
 // Hat physics (spring bones) run on a fixed 1/60 s step from a settled start, so two renders give the same frames.
 import { Muxer, ArrayBufferTarget } from "mp4-muxer";
-import { sceneAt, applyScene } from "./edit.js?v=10";
-import { processVoice } from "./voice.js?v=10";
-import { composite, mixAudio, videoNeeds } from "./layers.js?v=10";
-import { audioOf } from "./video.js?v=10";
-import { loadFonts } from "./text.js?v=10";
+import { sceneAt, applyScene } from "./edit.js";
+import { processVoice } from "./voice.js";
+import { composite, mixAudio, videoNeeds } from "./layers.js";
+import { audioOf } from "./video.js";
+import { loadFonts } from "./text.js";
 
 const PHYS_DT = 1 / 60, SETTLE = 90; // physics step; steps at the start pose before frame 0 so the hat is at rest
 export const SIZES = { "720": [720, 1280], "1080": [1080, 1920] };

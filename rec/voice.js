@@ -1,4 +1,4 @@
-// Voice: the voice changer and the sound clean-up (docs/phone_recording.md, "Voice and sound").
+// Voice: the voice changer and the sound clean-up (docs/rec/voice.md).
 // - Settings ("⚙ הגדרות" -> "🎤 קול", localStorage eliran-rec-voice): a preset or own values: pitch and formant
 //   (semitones), robot. On by default: the user does not want his real voice in the videos (25.11).
 // - Live: mic -> high-pass -> voice-worklet.js (with a slow auto level) -> compressor -> limiter -> the recorded video's
@@ -59,7 +59,7 @@ const loaded = new WeakSet();
 async function ensureWorklet(ac) {
   if (loaded.has(ac)) return;
   if (!ac.audioWorklet) throw new Error("no-worklet");
-  await ac.audioWorklet.addModule(new URL("./voice-worklet.js?v=10", import.meta.url));
+  await ac.audioWorklet.addModule(new URL("./voice-worklet.js" + new URL(import.meta.url).search, import.meta.url) /* this module's own ?v= (index.html import map) */);
   loaded.add(ac);
 }
 export const workletSupported = () => typeof AudioWorkletNode !== "undefined";

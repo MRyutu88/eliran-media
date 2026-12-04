@@ -1,4 +1,4 @@
-// The voice changer (docs/phone_recording.md, "Voice"): an AudioWorklet that runs the same in the live chain (mic ->
+// The voice changer (docs/rec/voice.md): an AudioWorklet that runs the same in the live chain (mic ->
 // the recorded video) and offline (OfflineAudioContext in voice.js: replay, editor, render).
 // Method: TD-PSOLA. A pitch tracker (YIN on a 12 kHz copy) finds the voice's period T. Grains two periods long are
 // cut at marks one period apart (so every grain starts at the same point of the wave), and laid down again at T / pitch

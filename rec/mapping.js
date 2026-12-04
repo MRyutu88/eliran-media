@@ -1,4 +1,4 @@
-// Tracking -> Eliran (docs/phone_recording.md, "Mapping").
+// Tracking -> Eliran (docs/rec/live.md, "Modules").
 // - Expressions: every MediaPipe blendshape whose name is also an expression in the VRM (ELIRAN18 has 22 custom
 //   expressions with ARKit names: eyeBlink*, eyeLook*, jawOpen, mouthSmile*, brow*, ...) is driven by name. The list is
 //   read from the model, so a model with more ARKit shapes gets them with no code change.

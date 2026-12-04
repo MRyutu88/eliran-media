@@ -1,4 +1,4 @@
-// The edit on a take (docs/phone_recording.md, "Editor"): camera keys, effects and background changes on a timeline.
+// The edit on a take (docs/rec/editor.md, "Edit format"): camera keys, effects and background changes on a timeline.
 // Plain data, saved with the take in IndexedDB (take.edit); the editor (editor.js) changes it and the offline render
 // (render.js) reads it. Every time is in ms on the take's clock (0 = the take start, the same t as the performance file).
 //
@@ -37,22 +37,15 @@
 //              as a fraction of the frame width, x/y/rot as for images, anim as for images or "type" (letter by letter),
 //              layer "front"|"back". Texts are drawn above the images of the same layer. }
 // A new optional field = same version; a changed meaning = version 2 (readers refuse newer versions).
-import { BG } from "./avatar.js?v=10";
+import { BG, BG_COLORS } from "./tokens.js";
+import { EFFECTS, DIRS } from "./effects.js";
+import { clamp01, smooth, inOut } from "./ease.js";
 
 export const EDIT_VERSION = 1;
 
-// Background colors: the brand palette (templates/brand.css) first, then green for keying.
-export const COLORS = [
-  { name: "סגול כהה", color: BG }, { name: "שזיף", color: "#5B2140" }, { name: "דיו", color: "#16101C" },
-  { name: "פטל", color: "#E8456B" }, { name: "אפרסק", color: "#F6B48A" }, { name: "קרם", color: "#FFF6EE" },
-  { name: "צהוב", color: "#FFD23F" }, { name: "טורקיז", color: "#3DD9C9" }, { name: "סגול", color: "#C77DFF" },
-  { name: "ירוק ליים", color: "#A6E35A" }, { name: "ורוד", color: "#FF8FCF" }, { name: "ירוק מפתח", color: "#00B140" },
-];
-export const EFFECTS = {
-  punch: { name: "זום פאנץ'", dur: 600 }, bounce: { name: "קפיצה", dur: 900 }, spin: { name: "סיבוב", dur: 800 },
-  enter: { name: "כניסה", dur: 600 }, exit: { name: "יציאה", dur: 600 },
-};
-export const DIRS = { right: "מימין", left: "משמאל", down: "מלמטה", pop: "צץ" };
+// Background colors: the brand palette (tokens.js, from templates/brand.css) first, then green for keying.
+export const COLORS = BG_COLORS;
+export { EFFECTS, DIRS }; // effects.js: one entry per effect
 export const SHOTS = { body: "מלא", close: "קרוב" };
 
 let seq = 0;
@@ -72,13 +65,7 @@ export function checkEdit(e) {
 }
 export const isEmpty = (e) => !e.camera.length && !e.effects.length && !e.bg.length && !e.media?.length && !e.texts?.length && !e.bg0img && !e.bg0vid;
 
-// ---- easing -------------------------------------------------------------------------------------------------
-const clamp01 = (x) => Math.min(1, Math.max(0, x));
-const smooth = (x) => x * x * (3 - 2 * x);
-const inOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
-const outCubic = (x) => 1 - Math.pow(1 - x, 3);
-const inCubic = (x) => x * x * x;
-const outBack = (x) => { const c = 1.6; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+// ---- easing: ease.js ----------------------------------------------------------------------------------------
 const sorted = (list) => [...list].sort((a, b) => a.t - b.t);
 
 // ---- camera -------------------------------------------------------------------------------------------------
@@ -103,23 +90,17 @@ export function cameraAt(edit, t, shots) {
   return cur;
 }
 
-// ---- effects ------------------------------------------------------------------------------------------------
+// ---- effects (effects.js) ------------------------------------------------------------------------------------
 // -> {fx: {x, y, rotY, sx, sy, hidden} for stage.place(), zoom: camera distance factor (punch)}.
 // size = stage.size (model width/height in m); side = how far "out of frame" is to the side (from the body shot).
+const isIo = (e) => !!EFFECTS[e.type]?.io;
 function inOutState(effects, t) {
   // Out of frame at t? = after an exit that ended with no enter since, or before a first enter.
-  const io = sorted(effects.filter((e) => e.type === "enter" || e.type === "exit"));
+  const io = sorted(effects.filter(isIo));
   let last = null;
   for (const e of io) { if (e.t <= t) last = e; else break; }
-  if (!last) return io[0]?.type === "enter" ? io[0] : null;
-  return last.type === "exit" && t >= last.t + last.dur ? last : null;
-}
-function away(dir, q, size, side) {
-  // q = 1 fully away, 0 in place.
-  if (dir === "left") return { x: -side * q };
-  if (dir === "down") return { y: -size.h * 1.15 * q };
-  if (dir === "pop") return { sx: Math.max(0.001, 1 - q), sy: Math.max(0.001, 1 - q) };
-  return { x: side * q }; // right
+  if (!last) return EFFECTS[io[0]?.type]?.io === "in" ? io[0] : null;
+  return EFFECTS[last.type].io === "out" && t >= last.t + last.dur ? last : null;
 }
 export function effectsAt(edit, t, size, shots) {
   const fx = { x: 0, y: 0, rotY: 0, sx: 1, sy: 1, hidden: false };
@@ -127,29 +108,13 @@ export function effectsAt(edit, t, size, shots) {
   const side = shots ? 2 * shots.body.dist * TAN * 9 / 16 * 0.5 + size.w * 0.6 : size.w * 1.5;
   const out = inOutState(edit.effects, t);
   if (out) { fx.hidden = true; return { fx, zoom }; }
-  const add = (o) => {
+  for (const e of edit.effects) {
+    const def = EFFECTS[e.type];
+    if (!def || t < e.t || t > e.t + e.dur) continue;
+    const o = def.apply({ p: clamp01((t - e.t) / e.dur), s: e.strength || 1, e, size, side });
+    if (o.zoom !== undefined) zoom *= o.zoom;
     if (o.x) fx.x += o.x; if (o.y) fx.y += o.y; if (o.rotY) fx.rotY += o.rotY;
     if (o.sx !== undefined) fx.sx *= o.sx; if (o.sy !== undefined) fx.sy *= o.sy;
-  };
-  for (const e of edit.effects) {
-    if (t < e.t || t > e.t + e.dur) continue;
-    const p = clamp01((t - e.t) / e.dur), s = e.strength || 1;
-    if (e.type === "punch") {
-      const env = p < 0.12 ? outCubic(p / 0.12) : 1 - inOut((p - 0.12) / 0.88);
-      zoom *= 1 + 0.35 * s * env;
-    } else if (e.type === "bounce") {
-      const hops = Math.max(1, Math.round(e.dur / 450)), q = (p * hops) % 1;
-      const y = size.h * 0.22 * s * 4 * q * (1 - q);
-      const land = 1 - smooth(clamp01(Math.min(q, 1 - q) / 0.12)); // squash near each landing
-      const squash = p >= 1 ? 0 : 0.1 * s * land;
-      add({ y, sy: 1 - squash, sx: 1 + squash * 0.5 });
-    } else if (e.type === "spin") {
-      add({ rotY: 2 * Math.PI * (s > 1 ? 2 : 1) * inOut(p) });
-    } else if (e.type === "enter") {
-      add(away(e.dir, e.dir === "pop" ? 1 - outBack(p) : 1 - outCubic(p), size, side));
-    } else if (e.type === "exit") {
-      add(away(e.dir, inCubic(p), size, side));
-    }
   }
   return { fx, zoom };
 }

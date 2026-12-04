@@ -1,4 +1,4 @@
-// Performance files ("take", docs/phone_recording.md, "Performance file"): everything needed to drive Eliran again
+// Performance files ("take", docs/rec/takes.md, "Performance file"): everything needed to drive Eliran again
 // exactly as in the live take, without the camera: per face detection the raw MediaPipe blendshapes + head matrix
 // (before mapping, so mapping/smoothing can be retuned later), the render frame times, the mapping state at the start,
 // the settings and their changes during the take, and the mic audio.
@@ -14,8 +14,8 @@
 //                                                   order], matrix[16] (MediaPipe facialTransformationMatrix, column-major)
 //       "render"   Float64[render.count]            render frame times, ms since t0 (one video frame each)
 //       "audio"    raw bytes of the mic recording (header.audio.type), when there was a mic
-import { MAPPING } from "./mapping.js?v=10";
-import { STEP_MS, OUT_LEN } from "./body.js?v=10";
+import { MAPPING } from "./mapping.js";
+import { STEP_MS, OUT_LEN } from "./body.js";
 const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
 
 const MAGIC = "ELIRANPF", VERSION = 1;
