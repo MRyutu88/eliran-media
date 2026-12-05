@@ -1,0 +1,567 @@
+// The studio on the phone (version 11, docs/studio.md "The studio repo"): the private GitHub repo eliran-studio is
+// the mailbox between this page, the PC (scripts/studio_sync.py) and Claude. From here:
+//   - "📤 לסטודיו" on a take: inbox/<req>/ = take.eliperf + voice.<ext> + attached files + request.json (notes, links,
+//     markers, the take's edit, opId).
+//   - "⬇ להוריד קליפ": requests/<req>.json {url, from, to}; the PC downloads it and answers in the same file
+//     (status working/done/failed, lib), with the cut 720p clip in media/<lib>/.
+//   - clips and projects come back into IndexedDB ("files" store, keys "studio:clip:<lib>", no database upgrade, and
+//     app.js gcMedia only drops "media:" keys). A project opens in the editor on its take: the clips it uses are
+//     copied into "media:<id>" entries first.
+// Git Data API only (blobs, trees, commits, refs): GitHub refuses blobs over ~40 MB, so a file over PART is stored as
+// <path>.000, .001, ... and joined when read (scripts/studio_sync.py does the same). The token (fine-grained, Contents
+// read/write on eliran-studio only) is kept in this browser's localStorage and goes only to api.github.com.
+import { readTake, EXT } from "./take.js?v=11";
+
+const CFG_KEY = "eliran-studio", STATE_KEY = "eliran-studio-state";
+const REPO = "MRyutu88/eliran-studio", API = "https://api.github.com", PART = 32 * 2 ** 20;
+const POLL_MS = 60_000;
+const FSI = "⁨", PDI = "⁩";
+const iso = (parts) => parts.filter(Boolean).map((x) => FSI + x + PDI).join(" · ");
+const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const fmt = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const mb = (n) => `${(n / 1e6).toFixed(1)}MB`;
+const when = (at) => new Date(at).toLocaleString("he-IL", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
+const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+// ---- settings and local state ---------------------------------------------------------------------------------
+// localStorage "eliran-studio" = {token, repo?, api?, part?} (repo/api/part: only the tests change them)
+function loadCfg() {
+  try {
+    const c = JSON.parse(localStorage.getItem(CFG_KEY) || "{}");
+    return { token: typeof c.token === "string" ? c.token : "", repo: c.repo || REPO, api: (c.api || API).replace(/\/$/, ""), part: Number(c.part) || PART };
+  } catch { return { token: "", repo: REPO, api: API, part: PART }; }
+}
+function saveCfg(c) {
+  const out = { token: c.token };
+  for (const k of ["repo", "api", "part"]) { const raw = JSON.parse(localStorage.getItem(CFG_KEY) || "{}")[k]; if (raw) out[k] = raw; }
+  localStorage.setItem(CFG_KEY, JSON.stringify(out));
+}
+// localStorage "eliran-studio-state" = {requests: {id: {at, url}}, sent: {takeId: {req, at}}, seen: [paths], opened: {projectId: at}}
+function loadState() {
+  try { const s = JSON.parse(localStorage.getItem(STATE_KEY) || "{}"); return { requests: s.requests || {}, sent: s.sent || {}, seen: s.seen || [], opened: s.opened || {} }; }
+  catch { return { requests: {}, sent: {}, seen: [], opened: {} }; }
+}
+
+// ---- the GitHub API ---------------------------------------------------------------------------------------------
+class ApiError extends Error { constructor(status, text) { super(`${status} ${text.slice(0, 200)}`); this.status = status; } }
+function why(e) {
+  if (e?.status === 401) return "הטוקן לא תקין או שפג תוקפו. אפשר ליצור חדש ולהדביק ב-⚙ הגדרות ← 🔗 סטודיו.";
+  if (e?.status === 403) return "לטוקן אין הרשאה (צריך Contents: Read and write על eliran-studio).";
+  if (e?.status === 404) return "הטוקן לא רואה את הריפו eliran-studio (בחרת אותו ב-Only select repositories?).";
+  if (e?.status === 422) return "GitHub סירב לקובץ (גדול מדי?).";
+  if (e instanceof TypeError || !navigator.onLine) return "אין חיבור לאינטרנט.";
+  return "משהו נכשל: " + (e?.message || e);
+}
+
+function makeApi(cfg) {
+  const base = `${cfg.api}/repos/${cfg.repo}`;
+  async function gh(path, { method = "GET", body, raw = false } = {}) {
+    for (let n = 0; ; n++) {
+      let r;
+      try {
+        r = await fetch(base + path, {
+          method, cache: "no-store", body: body == null ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+          headers: { Authorization: "Bearer " + cfg.token, "X-GitHub-Api-Version": "2022-11-28",
+            Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json", ...(body != null ? { "Content-Type": "application/json" } : {}) },
+        });
+      } catch (e) { if (n < 3) { await new Promise((ok) => setTimeout(ok, 1000 * 2 ** n)); continue; } throw e; } // dropped connection
+      if (r.status >= 500 && n < 3) { await new Promise((ok) => setTimeout(ok, 1000 * 2 ** n)); continue; }
+      if (!r.ok) throw new ApiError(r.status, await r.text());
+      return raw ? r.blob() : r.json();
+    }
+  }
+  const b64 = (blob) => new Promise((ok, bad) => {
+    const f = new FileReader();
+    f.onload = () => ok(f.result.slice(f.result.indexOf(",") + 1));
+    f.onerror = () => bad(f.error);
+    f.readAsDataURL(blob);
+  });
+  const api = {
+    repo: () => gh(""),
+    async head() {
+      const ref = await gh("/git/ref/heads/main");
+      const c = await gh("/git/commits/" + ref.object.sha);
+      return { commit: c.sha, tree: c.tree.sha };
+    },
+    // {path: {sha, size}} of every file
+    async tree(head) {
+      const t = await gh(`/git/trees/${(head || (await api.head())).tree}?recursive=1`);
+      const out = {};
+      for (const e of t.tree) if (e.type === "blob") out[e.path] = { sha: e.sha, size: e.size || 0 };
+      return out;
+    },
+    blob: (sha, type) => gh("/git/blobs/" + sha, { raw: true }).then((b) => (type ? new Blob([b], { type }) : b)),
+    async json(sha) { return JSON.parse(await (await gh("/git/blobs/" + sha, { raw: true })).text()); },
+    parts(tree, path) { const re = new RegExp("^" + path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\.\\d{3}$"); return Object.keys(tree).filter((p) => re.test(p)).sort(); },
+    async read(tree, path, type, onBytes) {
+      if (tree[path]) { const b = await api.blob(tree[path].sha, type); onBytes?.(b.size); return b; }
+      const parts = api.parts(tree, path);
+      if (!parts.length) return null;
+      const out = [];
+      for (const p of parts) { out.push(await api.blob(tree[p].sha)); onBytes?.(out.at(-1).size); }
+      return new Blob(out, { type });
+    },
+    async putBlob(blob) {
+      return (await gh("/git/blobs", { method: "POST", body: JSON.stringify({ content: await b64(blob), encoding: "base64" }) })).sha;
+    },
+    // {path: sha} for a file, split into parts when big
+    async write(path, blob, onBytes) {
+      const out = {};
+      if (blob.size <= cfg.part) { out[path] = await api.putBlob(blob); onBytes?.(blob.size); return out; }
+      for (let i = 0, k = 0; i < blob.size; i += cfg.part, k++) {
+        const piece = blob.slice(i, i + cfg.part);
+        out[`${path}.${String(k).padStart(3, "0")}`] = await api.putBlob(piece);
+        onBytes?.(piece.size);
+      }
+      return out;
+    },
+    // one commit with {path: sha | null}; rebuilt on the new head when the PC committed in between
+    async commit(changes, message) {
+      for (let n = 0; ; n++) {
+        const head = await api.head();
+        const tree = await gh("/git/trees", { method: "POST", body: { base_tree: head.tree,
+          tree: Object.entries(changes).map(([path, sha]) => ({ path, mode: "100644", type: "blob", sha })) } });
+        const c = await gh("/git/commits", { method: "POST", body: { message, tree: tree.sha, parents: [head.commit] } });
+        try { await gh("/git/refs/heads/main", { method: "PATCH", body: { sha: c.sha, force: false } }); return c.sha; }
+        catch (e) { if (!(e.status === 422 || e.status === 409) || n >= 4) throw e; await new Promise((ok) => setTimeout(ok, 800 * (n + 1))); }
+      }
+    },
+  };
+  return api;
+}
+
+// "1:20", "80", "0:01:20" -> seconds | null; NaN when it is not a time
+function parseTime(s) {
+  s = String(s || "").trim();
+  if (!s) return null;
+  if (!/^\d+(:\d{1,2}){0,2}(\.\d+)?$/.test(s)) return NaN;
+  return s.split(":").reduce((a, x) => a * 60 + Number(x), 0);
+}
+const safeName = (name) => (name || "file").normalize("NFKD").replace(/[^\w.-]+/g, "_").replace(/^[._]+/, "").slice(-60) || "file";
+
+// ---- the panel ----------------------------------------------------------------------------------------------------
+// ctx: {idb(mode, fn, store?), allTakes, putTake, putMedia, getMedia, openEditor(take), openSettings(tab), download(blob, name), say}
+export function createStudio(ctx) {
+  const ui = { panel: document.getElementById("studio"), body: document.getElementById("st-body"), note: document.getElementById("st-note"),
+    sync: document.getElementById("st-sync"), close: document.getElementById("st-close"), btn: document.getElementById("studio-btn") };
+  let cfg = loadCfg(), api = cfg.token ? makeApi(cfg) : null, state = loadState();
+  let remote = { head: null, tree: null, requests: [], media: {}, projects: [], received: new Set(), at: 0 };
+  let clips = new Map(); // lib -> local clip record (without the blob)
+  let sending = null, busy = false, timer = null, lastErr = "", progress = null, viewing = null, viewUrl = null;
+  const jsonCache = new Map(); // blob sha -> parsed JSON (immutable)
+
+  const saveState = () => localStorage.setItem(STATE_KEY, JSON.stringify(state));
+  const putClip = (c) => ctx.idb("readwrite", (s) => s.put(c, "studio:clip:" + c.lib));
+  const getClip = (lib) => ctx.idb("readonly", (s) => s.get("studio:clip:" + lib));
+  const delClip = (lib) => ctx.idb("readwrite", (s) => s.delete("studio:clip:" + lib));
+  async function loadClips() {
+    const keys = ((await ctx.idb("readonly", (s) => s.getAllKeys())) || []).filter((k) => typeof k === "string" && k.startsWith("studio:clip:"));
+    const next = new Map();
+    for (const k of keys) { const c = await ctx.idb("readonly", (s) => s.get(k)); if (c) { const { blob, ...meta } = c; next.set(c.lib, { ...meta, bytes: blob?.size || 0 }); } }
+    clips = next;
+  }
+  async function readJson(sha) { if (!jsonCache.has(sha)) jsonCache.set(sha, await api.json(sha)); return jsonCache.get(sha); }
+
+  // -- sync: read the repo's state, fetch the clips this phone asked for
+  async function sync({ quiet = false } = {}) {
+    if (!api || busy) return;
+    busy = true; paint();
+    try {
+      const head = await api.head();
+      if (head.commit !== remote.head) {
+        const tree = await api.tree(head);
+        const requests = [], media = {}, projects = [], received = new Set();
+        for (const [p, e] of Object.entries(tree)) {
+          let m;
+          if (/^requests\/[\w.-]+\.json$/.test(p)) requests.push(await readJson(e.sha));
+          else if ((m = /^media\/([\w.-]+)\/info\.json$/.exec(p))) media[m[1]] = await readJson(e.sha);
+          else if (/^projects\/[\w.-]+\/project\.json$/.test(p)) projects.push(await readJson(e.sha));
+          else if ((m = /^inbox\/([\w.-]+)\/received\.json$/.exec(p))) received.add(m[1]);
+        }
+        requests.sort((a, b) => (b.at || 0) - (a.at || 0));
+        projects.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+        remote = { head: head.commit, tree, requests, media, projects, received, at: Date.now() };
+      } else remote.at = Date.now();
+      lastErr = "";
+      await loadClips();
+      // the clips of this phone's own requests come by themselves
+      for (const r of remote.requests) {
+        if (r.status === "done" && r.lib && state.requests[r.id] && !clips.has(r.lib) && remote.media[r.lib]) await fetchClip(r.lib);
+      }
+    } catch (e) {
+      console.warn("studio sync", e);
+      lastErr = why(e);
+    } finally {
+      busy = false; progress = null;
+      paint(); schedule();
+    }
+  }
+  // poll while the panel is open, or while a request of this phone waits for the PC
+  function schedule() {
+    clearTimeout(timer);
+    if (!api) return;
+    const waiting = remote.requests.some((r) => state.requests[r.id] && (r.status === "new" || r.status === "working"))
+      || Object.keys(state.requests).some((id) => !remote.requests.find((r) => r.id === id) && Date.now() - state.requests[id].at < 86_400_000);
+    if (!ui.panel.hidden || waiting) timer = setTimeout(() => sync({ quiet: true }), POLL_MS);
+  }
+
+  async function fetchClip(lib) {
+    const info = remote.media[lib];
+    if (!info) throw new Error("no clip " + lib);
+    const total = info.repo?.bytes || 0;
+    let got = 0;
+    progress = { text: `⇩ ${info.title || lib}`, done: 0, total }; paint();
+    const blob = await api.read(remote.tree, `media/${lib}/${info.repo?.clip || "clip.mp4"}`, "video/mp4", (n) => { got += n; progress = { ...progress, done: got }; paintProgress(); });
+    if (!blob || (total && blob.size !== total)) throw new Error("the clip arrived incomplete");
+    await putClip({ lib, blob, type: "video/mp4", title: info.title || lib, channel: info.channel || "", credit: info.credit || "",
+      url: info.url || "", approved: info.approved !== false, ms: info.repo?.ms || Math.round((info.duration || 0) * 1000),
+      w: info.repo?.w || 0, h: info.repo?.h || 0, at: Date.now() });
+    progress = null;
+    await loadClips();
+  }
+
+  // -- sending a take
+  async function sendTake(t, { notes, links, withEdit, files }) {
+    const req = newId("i"), items = [{ name: `take.${EXT}`, blob: t.perf, type: "application/octet-stream" }];
+    try {
+      const data = await readTake(t.perf);
+      if (data.audio) {
+        const ty = data.audio.type || "audio/webm";
+        items.push({ name: `voice.${ty.includes("mp4") ? "m4a" : ty.includes("ogg") ? "ogg" : "webm"}`, blob: data.audio, type: ty });
+      }
+    } catch (e) { console.warn("voice", e); }
+    files.forEach((f, i) => items.push({ name: `files/${i}-${safeName(f.name)}`, blob: f, type: f.type || "application/octet-stream", orig: f.name }));
+    const total = items.reduce((a, x) => a + x.blob.size, 0);
+    let done = 0;
+    progress = { text: "📤 שולח…", done: 0, total }; paint();
+    const changes = {};
+    for (const it of items) Object.assign(changes, await api.write(`inbox/${req}/${it.name}`, it.blob, (n) => { done += n; progress = { ...progress, done }; paintProgress(); }));
+    const meta = { format: "eliran-studio-inbox", version: 1, id: req, kind: "take", by: "phone", at: Date.now(),
+      take: { id: t.id, name: t.name, ms: t.ms, at: t.at, videoType: t.videoType, dets: t.dets }, opId: t.opId || null,
+      notes, links, markers: t.edit?.markers || [], edit: withEdit && t.edit ? t.edit : null,
+      files: items.map((x) => ({ name: x.name, bytes: x.blob.size, type: x.type, ...(x.orig ? { orig: x.orig } : {}) })) };
+    changes[`inbox/${req}/request.json`] = await api.putBlob(new Blob([JSON.stringify(meta, null, 1)], { type: "application/json" }));
+    await api.commit(changes, `phone: take "${t.name}"`);
+    state.sent[t.id] = { req, at: Date.now(), name: t.name };
+    saveState();
+    progress = null;
+    return req;
+  }
+
+  async function requestDownload(url, from, to, note) {
+    const id = newId("r"), now = Date.now();
+    const body = { format: "eliran-studio-request", version: 1, id, kind: "download", url, from: from || null, to: to || null,
+      note: note || "", by: "phone", at: now, status: "new", updated: now };
+    const sha = await api.putBlob(new Blob([JSON.stringify(body, null, 1)], { type: "application/json" }));
+    await api.commit({ [`requests/${id}.json`]: sha }, `phone: download request ${id}`);
+    state.requests[id] = { at: now, url };
+    saveState();
+    remote.requests.unshift(body);
+    remote.head = null; // the next sync re-reads the tree
+    return id;
+  }
+
+  // -- a project from the studio (Claude / the PC) opens in the editor on its take
+  async function openProject(p) {
+    const t = (await ctx.allTakes()).find((x) => x.id === p.take);
+    if (!t) { alert("ההקלטה של הפרויקט הזה לא נמצאת בטלפון הזה (" + (p.take || "?") + ")."); return; }
+    for (const lib of p.media || []) if (!clips.has(lib)) {
+      if (!remote.media[lib]) { alert(`הקליפ ${lib} חסר בסטודיו.`); return; }
+      await fetchClip(lib);
+    }
+    const edit = JSON.parse(JSON.stringify(p.edit || {}));
+    const pairs = [[edit.bg0vid, edit.bg0lib], ...(edit.bg || []).map((b) => [b.vid, b.lib]), ...(edit.media || []).map((m) => [m.vid || m.img, m.lib])];
+    for (const [id, lib] of pairs) {
+      if (!id || !lib || (await ctx.getMedia(id))) continue;
+      const c = await getClip(lib);
+      if (!c) continue;
+      await ctx.putMedia({ id, blob: c.blob, name: `${safeName(c.title)}.mp4`, type: c.type || "video/mp4", kind: "video", w: c.w, h: c.h, ms: c.ms, at: Date.now() });
+    }
+    if (t.edit && !confirm(`להחליף את העריכה של "${t.name}" בפרויקט "${p.title || p.id}" מהסטודיו? העריכה הנוכחית תוחלף.`)) return;
+    edit.updated = Date.now();
+    t.edit = edit;
+    await ctx.putTake(t);
+    state.opened[p.id] = Date.now(); saveState();
+    close();
+    ctx.openEditor(t);
+  }
+
+  // -- painting
+  function paintProgress() {
+    const bar = ui.body.querySelector(".st-progress");
+    if (!bar || !progress) return;
+    bar.querySelector("span").textContent = iso([progress.text, progress.total ? `${mb(progress.done)} / ${mb(progress.total)}` : ""]);
+    bar.querySelector("i").style.width = `${progress.total ? Math.round((100 * progress.done) / progress.total) : 0}%`;
+  }
+  const card = (title, hint) => {
+    const s = mk("section", "st-card");
+    s.append(mk("h2", "", title));
+    if (hint) s.append(mk("p", "st-hint", hint));
+    ui.body.append(s);
+    return s;
+  };
+  const button = (text, fn, cls = "") => { const b = mk("button", cls, text); b.onclick = fn; return b; };
+  const run = (b, fn) => async () => {
+    if (b.disabled) return;
+    b.disabled = true;
+    try { lastErr = ""; await fn(); } catch (e) { console.error(e); lastErr = why(e); progress = null; } finally { b.disabled = false; paint(); }
+  };
+
+  // The panel is rebuilt on every change (a sync every minute too), so what the user types lives here, and a
+  // rebuild waits while a field of the panel has the focus.
+  const form = { url: "", from: "", to: "", note: "", err: "" };
+  let sendForm = null; // {notes, links, files: File[], withEdit} for `sending`
+  let paintLater = false;
+  const typing = () => { const a = document.activeElement; return ui.body.contains(a) && (a.tagName === "INPUT" || a.tagName === "TEXTAREA"); };
+  // focus leaving the panel = paint now; to a button of the panel = its click paints (a rebuild first would lose the tap)
+  ui.body.addEventListener("focusout", (e) => { if (paintLater && !ui.body.contains(e.relatedTarget)) setTimeout(() => { if (!typing()) paint(); }, 0); });
+  const field = (tag, obj, key, props = {}) => {
+    const e = mk(tag, "st-input");
+    Object.assign(e, props);
+    e.value = obj[key] || "";
+    e.oninput = () => { obj[key] = e.value; };
+    return e;
+  };
+
+  function paint() {
+    const fresh = newCount();
+    ui.btn.textContent = fresh ? `🎬 סטודיו (${fresh} חדש)` : "🎬 סטודיו";
+    if (ui.panel.hidden) return;
+    if (typing()) { paintLater = true; return; }
+    paintLater = false;
+    ui.body.replaceChildren();
+    ui.sync.disabled = !api || busy;
+    ui.note.textContent = !api ? "" : busy ? "⟳ בודק בסטודיו…" : remote.at ? `מחובר ל-${cfg.repo.split("/")[1]} · נבדק ${when(remote.at)}` : "";
+    ui.note.classList.toggle("bad", !!lastErr);
+    if (lastErr) ui.note.textContent = "⚠ " + lastErr;
+    if (!api) {
+      const c = card("🔗 עוד לא מחובר לסטודיו", "הסטודיו מחבר את הטלפון למחשב ול-Claude דרך הריפו הפרטי eliran-studio. מדביקים פעם אחת את הטוקן ב-⚙ הגדרות ← 🔗 סטודיו.");
+      c.append(button("🔗 לחבר עכשיו", () => ctx.openSettings("studio"), "st-main"));
+      return;
+    }
+    if (progress) {
+      const p = mk("div", "st-progress"); p.append(mk("span"), mk("b")); p.querySelector("b").append(mk("i"));
+      ui.body.append(p); paintProgress();
+    }
+    if (sending) paintSend();
+    paintRequestForm();
+    paintRequests();
+    paintClips();
+    paintProjects();
+    paintSent();
+  }
+
+  function paintSend() {
+    const t = sending;
+    sendForm ??= { notes: "", links: "", files: [], withEdit: !!t.edit };
+    const f = sendForm;
+    const c = card(`📤 לשלוח לסטודיו: ${t.name}`, iso([fmt(t.ms), `${mb(t.perf.size)} ביצוע`, t.edit ? "יש עריכה" : ""]));
+    const notes = field("textarea", f, "notes", { rows: 3, placeholder: "מה לעשות עם ההקלטה? (הערות ל-Claude, לא חובה)" });
+    const links = field("textarea", f, "links", { rows: 2, dir: "ltr", placeholder: "קישורים, אחד בכל שורה" });
+    const files = mk("input"); files.type = "file"; files.multiple = true; files.hidden = true;
+    const fileNote = mk("span", "st-hint", f.files.length ? iso([`📎 ${f.files.length} קבצים`, mb(f.files.reduce((a, x) => a + x.size, 0))]) : "");
+    files.onchange = () => { f.files = [...f.files, ...files.files]; paint(); };
+    const row = mk("div", "chips");
+    row.append(button("📎 לצרף קבצים", () => files.click()));
+    if (f.files.length) row.append(button("✕ בלי הקבצים", () => { f.files = []; paint(); }));
+    if (t.edit) {
+      const eb = button(f.withEdit ? "✓ עם העריכה" : "בלי העריכה", () => { f.withEdit = !f.withEdit; paint(); });
+      eb.setAttribute("aria-pressed", String(f.withEdit));
+      row.append(eb);
+    }
+    const send = button("📤 שלח", null, "st-main");
+    send.onclick = run(send, async () => {
+      const list = f.links.split(/\s+/).map((x) => x.trim()).filter((x) => /^https?:\/\//.test(x));
+      await sendTake(t, { notes: f.notes.trim(), links: list, withEdit: f.withEdit, files: f.files });
+      sending = null; sendForm = null;
+      ctx.say?.("✓ נשלח לסטודיו. המחשב יאסוף את זה כשהוא דלוק.");
+      setTimeout(() => ctx.say?.(""), 3500);
+      remote.head = null;
+      sync({ quiet: true });
+    });
+    const actions = mk("div", "chips");
+    actions.append(send, button("ביטול", () => { sending = null; sendForm = null; paint(); }));
+    c.append(notes, links, row, files, fileNote, actions);
+  }
+
+  function paintRequestForm() {
+    const c = card("⬇ להוריד קליפ", "המחשב מוריד (כשהוא דלוק) ושולח לכאן קטע חתוך וקטן, 720p. התחלה וסוף לא חובה.");
+    const url = field("input", form, "url", { type: "url", dir: "ltr", placeholder: "https://www.youtube.com/watch?v=…", autocomplete: "off" });
+    const from = field("input", form, "from", { dir: "ltr", placeholder: "0:30", inputMode: "numeric" });
+    const to = field("input", form, "to", { dir: "ltr", placeholder: "0:50", inputMode: "numeric" });
+    from.classList.add("st-time"); to.classList.add("st-time");
+    const note = field("input", form, "note", { placeholder: "הערה (לא חובה)" });
+    const times = mk("div", "st-times");
+    times.append(mk("span", "", "מ-"), from, mk("span", "", "עד"), to);
+    const go = button("⬇ שלח בקשה", null, "st-main");
+    go.onclick = run(go, async () => {
+      form.err = "";
+      const u = form.url.trim(), f = parseTime(form.from), e = parseTime(form.to);
+      if (!/^https?:\/\/\S+$/.test(u)) { form.err = "צריך קישור שמתחיל ב-https://"; return; }
+      if (Number.isNaN(f) || Number.isNaN(e)) { form.err = "זמן כמו 1:20 או 80"; return; }
+      if (f != null && e != null && e <= f) { form.err = "הסוף צריך להיות אחרי ההתחלה"; return; }
+      await requestDownload(u, form.from.trim(), form.to.trim(), form.note.trim());
+      Object.assign(form, { url: "", from: "", to: "", note: "" });
+      schedule();
+    });
+    c.append(url, times, note, mk("p", "st-err", form.err), go);
+  }
+
+  const STATUS = { new: "⏳ ממתין למחשב", working: "⬇ המחשב מוריד…", done: "✓ מוכן", failed: "✗ נכשל" };
+  function paintRequests() {
+    const mine = Object.keys(state.requests);
+    const list = [...remote.requests];
+    for (const id of mine) if (!list.find((r) => r.id === id)) list.unshift({ id, url: state.requests[id].url, at: state.requests[id].at, status: "new" });
+    if (!list.length) return;
+    const c = card("בקשות הורדה");
+    const ul = mk("ul", "st-list");
+    for (const r of list.slice(0, 12)) {
+      const li = mk("li"), head = mk("div", "st-row");
+      head.append(mk("b", "st-url", r.url), mk("span", "badge st-" + r.status, STATUS[r.status] || r.status));
+      li.append(head, mk("span", "st-meta", iso([when(r.at), r.from || r.to ? `${r.from || "0:00"}–${r.to || "סוף"}` : "", r.by === "phone" ? "" : r.by])));
+      if (r.status === "failed" && r.error) li.append(mk("span", "st-err", r.error));
+      if (r.status === "done" && r.lib && remote.media[r.lib]) li.append(mk("span", "st-meta", clips.has(r.lib) ? "✓ הקליפ בטלפון (למטה)" : "הקליפ בסטודיו, למטה"));
+      ul.append(li);
+    }
+    c.append(ul);
+  }
+
+  function paintClips() {
+    const libs = [...new Set([...Object.keys(remote.media), ...clips.keys()])];
+    if (!libs.length) return;
+    const c = card("🎬 קליפים", "קליפ בטלפון אפשר לשמור לגלריה ולבחור בעורך (+ רקע ← וידאו). פרויקט מהסטודיו מכניס אותם לבד.");
+    const ul = mk("ul", "st-list");
+    for (const lib of libs) {
+      const info = remote.media[lib] || {}, local = clips.get(lib);
+      const li = mk("li"), row = mk("div", "chips");
+      const title = mk("b", "", local?.title || info.title || lib);
+      if ((local ? local.approved === false : info.approved === false)) title.append(mk("span", "badge st-new", "ממתין לאישור"));
+      li.append(title, mk("span", "st-meta", iso([local?.credit || info.credit, fmt(local?.ms || info.repo?.ms || 0), mb(local?.bytes || info.repo?.bytes || 0), local ? "✓ בטלפון" : "בסטודיו"])));
+      if (local) {
+        row.append(button(viewing === lib ? "■ סגור" : "▶ צפה", async () => { viewing = viewing === lib ? null : lib; paint(); }));
+        row.append(button("שמור", async () => { const x = await getClip(lib); if (x) ctx.download(x.blob, `${safeName(x.title)}.mp4`); }));
+        row.append(button("🗑 מהטלפון", async () => {
+          if (!confirm(`למחוק את "${local.title}" מהטלפון? הוא נשאר בסטודיו.`)) return;
+          await delClip(lib); if (viewing === lib) viewing = null; await loadClips(); paint();
+        }, "danger"));
+      } else if (remote.media[lib]) {
+        const b = button("⇩ הורד לטלפון", null);
+        b.onclick = run(b, () => fetchClip(lib));
+        row.append(b);
+      }
+      li.append(row);
+      if (viewing === lib && local) {
+        const v = mk("video", "st-video"); v.controls = true; v.playsInline = true;
+        getClip(lib).then((x) => { if (!x) return; if (viewUrl) URL.revokeObjectURL(viewUrl); viewUrl = URL.createObjectURL(x.blob); v.src = viewUrl; });
+        li.append(v);
+      }
+      ul.append(li);
+    }
+    c.append(ul);
+  }
+
+  function paintProjects() {
+    if (!remote.projects.length) return;
+    const c = card("📁 פרויקטים מהסטודיו", "נפתחים בעורך על ההקלטה שלהם, עם הקליפים שהם צריכים.");
+    const ul = mk("ul", "st-list");
+    for (const p of remote.projects) {
+      const li = mk("li"), row = mk("div", "chips");
+      const title = mk("b", "", p.title || p.id);
+      if (!state.opened[p.id]) title.append(mk("span", "badge", "חדש"));
+      li.append(title, mk("span", "st-meta", iso([when(p.updated || 0), p.by, `${(p.media || []).length} קליפים`])));
+      const b = button("✂ פתח בעורך", null, "st-main");
+      b.onclick = run(b, () => openProject(p));
+      row.append(b);
+      li.append(row);
+      ul.append(li);
+    }
+    c.append(ul);
+  }
+
+  function paintSent() {
+    const sent = Object.entries(state.sent).sort((a, b) => b[1].at - a[1].at).slice(0, 10);
+    if (!sent.length) return;
+    const c = card("📤 הקלטות שנשלחו");
+    const ul = mk("ul", "st-list");
+    for (const [, s] of sent) {
+      const li = mk("li"), head = mk("div", "st-row");
+      const got = remote.received.has(s.req);
+      head.append(mk("b", "", s.name || s.req), mk("span", "badge " + (got ? "done" : "st-new"), got ? "✓ הגיע למחשב" : "⏳ עוד לא נאסף"));
+      li.append(head, mk("span", "st-meta", when(s.at)));
+      ul.append(li);
+    }
+    c.append(ul);
+  }
+
+  // new for the chip: projects not opened yet + clips of own requests that arrived and were not seen in the panel
+  function newCount() {
+    const seen = new Set(state.seen);
+    let n = remote.projects.filter((p) => !state.opened[p.id] && !seen.has("p:" + p.id + ":" + p.updated)).length;
+    for (const lib of clips.keys()) if (!seen.has("c:" + lib)) n++;
+    return n;
+  }
+  function markSeen() {
+    state.seen = [...remote.projects.map((p) => "p:" + p.id + ":" + p.updated), ...[...clips.keys()].map((l) => "c:" + l)].slice(-200);
+    saveState();
+  }
+
+  function open(take) {
+    if (take && take !== sending) { sending = take; sendForm = null; }
+    ui.panel.hidden = false;
+    paint();
+    markSeen();
+    sync({ quiet: true });
+  }
+  function close() {
+    ui.panel.hidden = true;
+    viewing = null;
+    if (viewUrl) { URL.revokeObjectURL(viewUrl); viewUrl = null; }
+    markSeen(); paint(); schedule();
+  }
+  ui.btn.onclick = () => open();
+  ui.close.onclick = close;
+  ui.sync.onclick = () => { remote.head = null; sync(); };
+
+  // ---- the "🔗 סטודיו" tab of ⚙ הגדרות -----------------------------------------------------------------------
+  function buildSettings(list) {
+    const box = mk("section");
+    const top = mk("div", "set-top"); top.append(mk("b", "", "🔗 חיבור לסטודיו"));
+    box.append(top, mk("p", "", "הטוקן נשמר רק בדפדפן הזה בטלפון, ונשלח רק ל-GitHub. הוא מאפשר לשלוח הקלטות למחשב ול-Claude ולקבל מהם קליפים ופרויקטים (הריפו הפרטי eliran-studio)."));
+    const status = mk("p", "set-note" + (api ? " ok" : ""), api ? `✓ מחובר (${cfg.repo})` : "עוד לא מחובר.");
+    const input = mk("input", "st-input"); input.type = "password"; input.dir = "ltr"; input.autocomplete = "off"; input.spellcheck = false;
+    input.placeholder = api ? "להדביק טוקן חדש כדי להחליף" : "github_pat_…";
+    const row = mk("div", "chips");
+    const save = button("💾 שמור ובדוק", null);
+    const buildSettingsAgain = () => { list.replaceChildren(); buildSettings(list); };
+    save.onclick = async () => {
+      const token = input.value.trim();
+      if (!/^(github_pat_|ghp_)[\w]+$/.test(token)) { status.className = "set-note"; status.textContent = "זה לא נראה כמו טוקן של GitHub (מתחיל ב-github_pat_)."; return; }
+      save.disabled = true; status.className = "set-note"; status.textContent = "בודק…";
+      const next = { ...loadCfg(), token };
+      try {
+        await makeApi(next).head();
+        cfg = next; saveCfg(cfg); api = makeApi(cfg); input.value = "";
+        status.className = "set-note ok"; status.textContent = `✓ מחובר (${cfg.repo}). אפשר לסגור.`;
+        remote.head = null; sync({ quiet: true });
+        buildSettingsAgain();
+      } catch (e) { status.textContent = "⚠ " + why(e); }
+      finally { save.disabled = false; }
+    };
+    row.append(save);
+    if (api) row.append(button("🗑 נתק", () => {
+      if (!confirm("למחוק את הטוקן מהטלפון? הקלטות וקליפים שכבר כאן נשארים.")) return;
+      cfg = { ...cfg, token: "" }; saveCfg(cfg); api = null; clearTimeout(timer);
+      remote = { head: null, tree: null, requests: [], media: {}, projects: [], received: new Set(), at: 0 };
+      buildSettingsAgain(); paint();
+    }, "danger"));
+    box.append(input, row, status);
+    const how = mk("p", "", "טוקן חדש: github.com ← Settings ← Developer settings ← Fine-grained tokens. Only select repositories = eliran-studio, ובהרשאות Contents: Read and write.");
+    box.append(how);
+    list.append(box);
+  }
+
+  // the first check a few seconds after the page opens (not during the camera start)
+  if (api) setTimeout(async () => { await loadClips().catch(() => {}); sync({ quiet: true }); }, 4000);
+  window.__studio = { sync, open, close, get remote() { return remote; }, get state() { return state; }, get clips() { return clips; }, get busy() { return busy; }, cfg: () => cfg };
+  return { open, close, sync, buildSettings, sent: (id) => state.sent[id] || null, loadClips };
+}

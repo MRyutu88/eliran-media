@@ -1,12 +1,11 @@
-// Text and titles on the editor's frames (version 10, docs/rec/text.md). A text item is drawn
+// Text and titles on the editor's frames (version 10, docs/phone_recording.md, "Text and titles"). A text item is drawn
 // once into its own canvas (cached) at a fixed reference width, then placed on every frame by layers.js like an image:
 // center x/y, rotation, the enter/leave animation. Its size is the font size as a fraction of the frame width (`size`),
 // so a longer text gets wider, not smaller; lines wider than WRAP of the frame wrap at spaces.
 // Fonts: the brand pair (Karantina for titles, Rubik for the body) and two more, local copies of the Google Fonts
 // subsets (SIL Open Font License) in fonts/, loaded with the FontFace API (no CSS), so the render never waits on a CDN.
 // Hebrew is drawn right to left (canvas direction "rtl" per line when the line starts with a Hebrew letter).
-import { BRAND, TEXT_COLORS, light } from "./tokens.js";
-const V = new URL(import.meta.url).search; // this module's own "?v=<version>" (index.html import map), passed on to the fonts
+const V = "11";
 export const REF = 1080; // the text canvas is drawn for a frame this wide, then scaled to the output
 const WRAP = 0.88;       // the widest line, as a fraction of the frame width
 
@@ -17,17 +16,23 @@ export const FONTS = {
   fredoka: { name: "פרדוקה", family: "Fredoka", weight: 700, file: "fredoka", line: 1.15, range: "300 700" },
 };
 export const TEXT_STYLES = {
-  title: { name: "כותרת", font: "karantina", color: BRAND.cream, size: 0.15 },  // fill + thick ink outline + hard shadow
-  box: { name: "תיבה", font: "rubik", color: BRAND.raspberry, size: 0.065 },        // one rounded box around the block
-  mark: { name: "מרקר", font: "rubik", color: BRAND.hot, size: 0.065 },       // a highlight behind each line
-  plain: { name: "רגיל", font: "rubik", color: BRAND.cream, size: 0.06 },       // fill + soft shadow
+  title: { name: "כותרת", font: "karantina", color: "#FFF6EE", size: 0.15 },  // fill + thick ink outline + hard shadow
+  box: { name: "תיבה", font: "rubik", color: "#E8456B", size: 0.065 },        // one rounded box around the block
+  mark: { name: "מרקר", font: "rubik", color: "#FFD23F", size: 0.065 },       // a highlight behind each line
+  plain: { name: "רגיל", font: "rubik", color: "#FFF6EE", size: 0.06 },       // fill + soft shadow
 };
-export { TEXT_COLORS, light };
-const INK = BRAND.ink, CREAM = BRAND.cream;
+export const TEXT_COLORS = [
+  { name: "קרם", color: "#FFF6EE" }, { name: "צהוב", color: "#FFD23F" }, { name: "פטל", color: "#E8456B" },
+  { name: "ורוד", color: "#FF8FCF" }, { name: "טורקיז", color: "#3DD9C9" }, { name: "ירוק ליים", color: "#A6E35A" },
+  { name: "סגול", color: "#C77DFF" }, { name: "אפרסק", color: "#F6B48A" }, { name: "דיו", color: "#16101C" },
+  { name: "לבן", color: "#FFFFFF" },
+];
+const INK = "#16101C", CREAM = "#FFF6EE";
 const RANGES = {
   hebrew: "U+0307-0308, U+0590-05FF, U+200C-2010, U+20AA, U+25CC, U+FB1D-FB4F",
   latin: "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
 };
+export const light = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); return r * 0.3 + g * 0.59 + b * 0.11 > 150; };
 
 // ---- fonts ------------------------------------------------------------------------------------------------------
 let fontsP = null, fontsGen = 0;
@@ -38,7 +43,7 @@ export function loadFonts() {
   const base = new URL("./fonts/", import.meta.url);
   const all = [];
   for (const f of Object.values(FONTS)) for (const sub of ["hebrew", "latin"]) {
-    const face = new FontFace(f.family, `url(${new URL(`${f.file}-${sub}.woff2${V}`, base)}) format("woff2")`,
+    const face = new FontFace(f.family, `url(${new URL(`${f.file}-${sub}.woff2?v=${V}`, base)}) format("woff2")`,
       { weight: f.range || String(f.weight), unicodeRange: RANGES[sub], display: "block" });
     all.push(face.load().then((ff) => { document.fonts.add(ff); }).catch((e) => console.warn("font", f.family, sub, e)));
   }

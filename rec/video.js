@@ -1,4 +1,4 @@
-// Background video for the editor and the offline render (docs/rec/media.md, "Background video", version 8).
+// Background video for the editor and the offline render (docs/phone_recording.md, "Background video", version 8).
 // The file is the user's own, picked from the phone and kept in IndexedDB only ("media:<id>"). No transcoding:
 // mp4box.js reads only the moov (the sample table; a moov at the end of the file does not need the whole file in
 // memory), the sample bytes are read from the Blob by offset in ~4 MB windows, and WebCodecs VideoDecoder decodes.

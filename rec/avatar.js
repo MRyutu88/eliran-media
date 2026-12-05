@@ -1,4 +1,4 @@
-// The 3D stage: renderer, lights, the VRM and the camera framing (docs/rec/live.md, "Modules").
+// The 3D stage: renderer, lights, the VRM and the camera framing (docs/phone_recording.md, "Stage").
 // The canvas has a fixed internal size (720x1280) so the recording and the GPU cost are the same on every phone;
 // CSS only scales it to the screen.
 import * as THREE from "three";
@@ -7,8 +7,7 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 
 export const W = 720, H = 1280;
-import { BG } from "./tokens.js";
-export { BG }; // the clip's default background (tokens.js)
+export const BG = "#3b1830"; // a dark plum (brand --plum is #5B2140); recorded as the clip's background
 
 // Arms come in the rest (T) pose; lower them to the sides. Normalized bones: the model faces +Z, its left arm is +X,
 // so rotating leftUpperArm about Z by a negative angle brings it down.

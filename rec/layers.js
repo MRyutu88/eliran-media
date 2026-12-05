@@ -1,4 +1,4 @@
-// Layers of a frame in the editor and the offline render (docs/rec/media.md, "Layers"): the background (a color
+// Layers of a frame in the editor and the offline render (docs/phone_recording.md, "Images"): the background (a color
 // or an image), images behind Eliran, Eliran (the WebGL canvas, rendered on a transparent clear), images in front.
 // One function (composite) draws a frame into a 2D canvas, so the editor preview and the render show the same thing.
 // The images are the user's own, picked from the phone and kept in IndexedDB only (key "media:<id>"); the edit holds
@@ -7,9 +7,9 @@
 // the caller has set to the right time first (videoNeeds: the editor asks without waiting, the render waits).
 // Layouts per segment: "full" (the video on the whole frame, Eliran over it), "split" (video in the top half, Eliran in
 // the bottom half on the segment color), "corner" (a small window in front of Eliran, dragged like an image).
-import { BG, BRAND } from "./tokens.js";
-import { drawVideo } from "./video.js";
-import { textCanvas, charCount, REF } from "./text.js";
+import { BG } from "./avatar.js?v=11";
+import { drawVideo } from "./video.js?v=11";
+import { textCanvas, charCount, REF } from "./text.js?v=11";
 
 export const MAX_SIDE = 2048; // decode size cap: enough for 1080x1920 with the slow zoom, small enough for a phone
 export const ANIMS = { pop: "צץ", slide: "החלקה", fade: "הופעה", cut: "חיתוך" };
@@ -121,7 +121,7 @@ function drawCorner(g, w, h, seg, t, videos, alpha, selected) {
   g.save();
   g.globalAlpha = alpha;
   g.shadowColor = "rgba(22,16,28,.5)"; g.shadowBlur = w * 0.025; g.shadowOffsetY = w * 0.008;
-  g.fillStyle = BRAND.cream;
+  g.fillStyle = "#FFF6EE";
   g.beginPath(); g.roundRect(cx - dw / 2 - pad, cy - dh / 2 - pad, dw + 2 * pad, dh + 2 * pad, r + pad); g.fill();
   g.shadowColor = "transparent";
   g.beginPath(); g.roundRect(cx - dw / 2, cy - dh / 2, dw, dh, r); g.clip();
@@ -129,7 +129,7 @@ function drawCorner(g, w, h, seg, t, videos, alpha, selected) {
   g.restore();
   if (selected) {
     g.save();
-    g.setLineDash([w * 0.02, w * 0.012]); g.lineWidth = w * 0.006; g.strokeStyle = BRAND.hot;
+    g.setLineDash([w * 0.02, w * 0.012]); g.lineWidth = w * 0.006; g.strokeStyle = "#FFD23F";
     g.strokeRect(cx - dw / 2 - w * 0.02, cy - dh / 2 - w * 0.02, dw + w * 0.04, dh + w * 0.04);
     g.restore();
   }
@@ -206,7 +206,7 @@ function drawImage(g, w, h, m, st, bmp, selected) {
   if (m.style === "sticker") {
     const pad = w * 0.018, r = w * 0.03;
     g.shadowColor = "rgba(22,16,28,.45)"; g.shadowBlur = w * 0.025; g.shadowOffsetY = w * 0.008;
-    g.fillStyle = BRAND.cream;
+    g.fillStyle = "#FFF6EE";
     g.beginPath(); g.roundRect(-dw / 2 - pad, -dh / 2 - pad, dw + 2 * pad, dh + 2 * pad, r + pad); g.fill();
     g.shadowColor = "transparent";
     g.beginPath(); g.roundRect(-dw / 2, -dh / 2, dw, dh, r); g.clip();
@@ -219,7 +219,7 @@ function drawImage(g, w, h, m, st, bmp, selected) {
     g.rotate(((m.rot || 0) * Math.PI) / 180);
     g.scale(st.scale, st.scale);
     g.setLineDash([w * 0.02, w * 0.012]);
-    g.lineWidth = w * 0.006; g.strokeStyle = BRAND.hot;
+    g.lineWidth = w * 0.006; g.strokeStyle = "#FFD23F";
     g.strokeRect(-dw / 2 - w * 0.01, -dh / 2 - w * 0.01, dw + w * 0.02, dh + w * 0.02);
     g.restore();
   }
@@ -239,7 +239,7 @@ function drawText(g, w, h, m, st, selected) {
   g.scale(st.scale, st.scale);
   g.drawImage(c.canvas, -box.dw / 2, -box.dh / 2, box.dw, box.dh);
   if (selected) {
-    g.setLineDash([w * 0.02, w * 0.012]); g.lineWidth = w * 0.006; g.strokeStyle = BRAND.hot; g.globalAlpha = 1;
+    g.setLineDash([w * 0.02, w * 0.012]); g.lineWidth = w * 0.006; g.strokeStyle = "#FFD23F"; g.globalAlpha = 1;
     g.strokeRect(-box.dw / 2 - w * 0.01, -box.dh / 2 - w * 0.01, box.dw + w * 0.02, box.dh + w * 0.02);
   }
   g.restore();

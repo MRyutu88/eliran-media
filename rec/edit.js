@@ -1,4 +1,4 @@
-// The edit on a take (docs/rec/editor.md, "Edit format"): camera keys, effects and background changes on a timeline.
+// The edit on a take (docs/phone_recording.md, "Editor"): camera keys, effects and background changes on a timeline.
 // Plain data, saved with the take in IndexedDB (take.edit); the editor (editor.js) changes it and the offline render
 // (render.js) reads it. Every time is in ms on the take's clock (0 = the take start, the same t as the performance file).
 //
@@ -36,16 +36,44 @@
 //              "suez"|"fredoka", color "#rrggbb" (the letters, or the box / highlight for box and mark), size = font size
 //              as a fraction of the frame width, x/y/rot as for images, anim as for images or "type" (letter by letter),
 //              layer "front"|"back". Texts are drawn above the images of the same layer. }
-// A new optional field = same version; a changed meaning = version 2 (readers refuse newer versions).
-import { BG, BG_COLORS } from "./tokens.js";
-import { EFFECTS, DIRS } from "./effects.js";
-import { clamp01, smooth, inOut } from "./ease.js";
+//
+// Version 2 (the Studio, docs/studio.md; 05.12). Everything of version 1 stays as is, and every time is still on the
+// take's clock. A version 1 edit is read as version 2 with the new fields empty (checkEdit). New fields:
+//     cuts:    [{id, from, to}]   take ranges [from, to) left out of the output. The output (the video people see) is
+//              the take minus the cuts: output time -> take time with outToTake(), back with takeToOut(), the output's
+//              length with outLength(). Keys, effects etc. inside a cut are simply not seen. This is the meaning that
+//              changed: a version 1 reader would play the cut parts, so it must refuse version 2.
+//     markers: [{id, t, note, link?}]  the user's points (a note, maybe a link to a clip or a page) at take time t.
+//     subs:    {words: [{w, t, d}], style} | null   word-timed subtitles: word w from take time t for d ms (from
+//              scripts/studio.py transcribe, transcript.json has the same words on the clip's own clock).
+//              style {font, color, hot, size, y, words}: font as for texts, color = the letters, hot = the word being
+//              spoken, size = font size as a fraction of the frame width, y = the line's center (0 top .. 1 bottom),
+//              words = max words per line. Missing keys = SUB_STYLE.
+//     music:   {track, vol, duck} | null   a music track under the video: track = a brand/music/library.json id
+//              (or "media:<id>" for a file of the user's), vol 0..1, duck 0..1 = how far it drops while someone talks.
+//     sources: [{title, channel?, url, credit?, license?, lib?}]  credits for the caption, one per clip or page used.
+//     On a media item, a background change and the start segment (bg0lib, bg0approved):
+//     lib:      the Studio library id the clip came from (studio/library/<lib>/, docs/studio.md).
+//     approved: false = a clip Claude suggested that waits for the user's approval; the editor shows it as pending
+//              and the render leaves it out until it is approved. Absent or true = approved (the user's own clips).
+// A new optional field = same version; a changed meaning = a new version (readers refuse newer versions).
+import { BG } from "./avatar.js?v=11";
 
-export const EDIT_VERSION = 1;
+export const EDIT_VERSION = 2;
+export const SUB_STYLE = { font: "rubik", color: "#FFF6EE", hot: "#FFD23F", size: 0.075, y: 0.52, words: 4 };
 
-// Background colors: the brand palette (tokens.js, from templates/brand.css) first, then green for keying.
-export const COLORS = BG_COLORS;
-export { EFFECTS, DIRS }; // effects.js: one entry per effect
+// Background colors: the brand palette (templates/brand.css) first, then green for keying.
+export const COLORS = [
+  { name: "סגול כהה", color: BG }, { name: "שזיף", color: "#5B2140" }, { name: "דיו", color: "#16101C" },
+  { name: "פטל", color: "#E8456B" }, { name: "אפרסק", color: "#F6B48A" }, { name: "קרם", color: "#FFF6EE" },
+  { name: "צהוב", color: "#FFD23F" }, { name: "טורקיז", color: "#3DD9C9" }, { name: "סגול", color: "#C77DFF" },
+  { name: "ירוק ליים", color: "#A6E35A" }, { name: "ורוד", color: "#FF8FCF" }, { name: "ירוק מפתח", color: "#00B140" },
+];
+export const EFFECTS = {
+  punch: { name: "זום פאנץ'", dur: 600 }, bounce: { name: "קפיצה", dur: 900 }, spin: { name: "סיבוב", dur: 800 },
+  enter: { name: "כניסה", dur: 600 }, exit: { name: "יציאה", dur: 600 },
+};
+export const DIRS = { right: "מימין", left: "משמאל", down: "מלמטה", pop: "צץ" };
 export const SHOTS = { body: "מלא", close: "קרוב" };
 
 let seq = 0;
@@ -54,18 +82,141 @@ export const newId = () => Date.now().toString(36) + (seq++).toString(36);
 export function newEdit(take) {
   const shot = take?.header?.settings?.framing === "close" ? "close" : "body";
   return { format: "eliran-edit", version: EDIT_VERSION, updated: Date.now(),
-           cam0: { shot, zoom: 1, panX: 0, panY: 0 }, camera: [], effects: [], bg0: BG, bg: [], media: [], texts: [] };
+           cam0: { shot, zoom: 1, panX: 0, panY: 0 }, camera: [], effects: [], bg0: BG, bg: [], media: [], texts: [],
+           cuts: [], markers: [], subs: null, music: null, sources: [] };
 }
+// A stored or received edit -> the current version (missing lists filled in), null if it is not an edit.
 export function checkEdit(e) {
   if (!e || e.format !== "eliran-edit") return null;
   if (e.version > EDIT_VERSION) throw new Error("edit-too-new");
+  e.camera ??= [];
+  e.effects ??= [];
+  e.bg ??= [];
   e.media ??= [];
   e.texts ??= [];
+  e.cuts ??= [];
+  e.markers ??= [];
+  e.subs ??= null;
+  e.music ??= null;
+  e.sources ??= [];
+  e.version = EDIT_VERSION; // a version 1 edit has no cuts, so it means the same as version 2
   return e;
 }
-export const isEmpty = (e) => !e.camera.length && !e.effects.length && !e.bg.length && !e.media?.length && !e.texts?.length && !e.bg0img && !e.bg0vid;
+export const isEmpty = (e) => !e.camera.length && !e.effects.length && !e.bg.length && !e.media?.length && !e.texts?.length && !e.bg0img && !e.bg0vid
+  && !e.cuts?.length && !e.markers?.length && !e.subs?.words?.length && !e.music;
 
-// ---- easing: ease.js ----------------------------------------------------------------------------------------
+// Problems in an edit that someone other than the editor wrote (Claude, scripts/studio.py): a list of short English
+// messages, empty = fine. Checks the shape of the version 2 fields and the clips' approval flags, not every v1 detail.
+export function validateEdit(e) {
+  const bad = [];
+  if (!e || e.format !== "eliran-edit") return ["not an eliran-edit"];
+  if (!(e.version >= 1 && e.version <= EDIT_VERSION)) bad.push(`version ${e.version} not supported`);
+  const num = (v) => typeof v === "number" && Number.isFinite(v);
+  const list = (k) => { if (e[k] !== undefined && !Array.isArray(e[k])) { bad.push(`${k} is not a list`); return []; } return e[k] || []; };
+  for (const k of ["camera", "effects", "bg", "media", "texts"])
+    list(k).forEach((x, i) => { if (!num(x?.t)) bad.push(`${k}[${i}].t missing`); });
+  list("cuts").forEach((c, i) => {
+    if (!num(c?.from) || !num(c?.to) || c.from < 0 || c.to <= c.from) bad.push(`cuts[${i}] needs 0 <= from < to`);
+  });
+  list("markers").forEach((m, i) => {
+    if (!num(m?.t)) bad.push(`markers[${i}].t missing`);
+    if (typeof m?.note !== "string") bad.push(`markers[${i}].note missing`);
+  });
+  if (e.subs) {
+    if (!Array.isArray(e.subs.words)) bad.push("subs.words is not a list");
+    else e.subs.words.forEach((w, i) => {
+      if (typeof w?.w !== "string" || !num(w?.t) || !num(w?.d) || w.d < 0) bad.push(`subs.words[${i}] needs {w, t, d}`);
+    });
+  }
+  if (e.music) {
+    if (typeof e.music.track !== "string" || !e.music.track) bad.push("music.track missing");
+    for (const k of ["vol", "duck"]) if (e.music[k] !== undefined && !(num(e.music[k]) && e.music[k] >= 0 && e.music[k] <= 1)) bad.push(`music.${k} must be 0..1`);
+  }
+  list("sources").forEach((s, i) => { if (typeof s?.url !== "string" || !s.url) bad.push(`sources[${i}].url missing`); });
+  for (const c of libClips(e)) {
+    if (c.approved !== undefined && typeof c.approved !== "boolean") bad.push(`${c.where}.approved must be true/false`);
+    if (c.lib !== undefined && (typeof c.lib !== "string" || !/^[\w.-]+$/.test(c.lib))) bad.push(`${c.where}.lib is not a library id`);
+  }
+  return bad;
+}
+
+// ---- cuts: output time <-> take time --------------------------------------------------------------------------
+// The cuts sorted, overlaps and touching ranges merged, empty ones dropped.
+export function normCuts(cuts) {
+  const out = [];
+  for (const c of [...(cuts || [])].filter((c) => c.to > c.from).sort((a, b) => a.from - b.from)) {
+    const last = out[out.length - 1];
+    if (last && c.from <= last.to) last.to = Math.max(last.to, c.to);
+    else out.push({ from: Math.max(0, c.from), to: c.to });
+  }
+  return out;
+}
+// Output time (ms into the video people see) -> take time. At a cut point the output shows what comes after the cut.
+export function outToTake(edit, t) {
+  let take = t;
+  for (const c of normCuts(edit.cuts)) {
+    if (c.from <= take) take += c.to - c.from;
+    else break;
+  }
+  return take;
+}
+// Take time -> output time; a take time inside a cut maps to the cut point (where the output jumps over it).
+export function takeToOut(edit, t) {
+  let removed = 0;
+  for (const c of normCuts(edit.cuts)) {
+    if (t >= c.to) removed += c.to - c.from;
+    else { if (t > c.from) removed += t - c.from; break; }
+  }
+  return t - removed;
+}
+export const isCut = (edit, t) => normCuts(edit.cuts).some((c) => t >= c.from && t < c.to);
+// The output's length for a take of `takeDur` ms.
+export const outLength = (edit, takeDur) => takeToOut(edit, takeDur);
+// The kept take ranges [{from, to}] (what the output plays, in order).
+export function keptRanges(edit, takeDur) {
+  const kept = [];
+  let at = 0;
+  for (const c of normCuts(edit.cuts)) {
+    if (c.from >= takeDur) break;
+    if (c.from > at) kept.push({ from: at, to: c.from });
+    at = Math.max(at, c.to);
+  }
+  if (at < takeDur) kept.push({ from: at, to: takeDur });
+  return kept;
+}
+
+// ---- library clips and approval ----------------------------------------------------------------------------------
+// Every clip slot that can hold a library clip: {where, lib, approved, item} (item = the object holding the flags;
+// for the start segment the edit itself, with bg0lib / bg0approved).
+export function libClips(e) {
+  const out = [];
+  if (e.bg0lib !== undefined || e.bg0approved !== undefined)
+    out.push({ where: "bg0", lib: e.bg0lib, approved: e.bg0approved, item: e, start: true });
+  (e.bg || []).forEach((b, i) => (b.lib !== undefined || b.approved !== undefined) && out.push({ where: `bg[${i}]`, lib: b.lib, approved: b.approved, item: b }));
+  (e.media || []).forEach((m, i) => (m.lib !== undefined || m.approved !== undefined) && out.push({ where: `media[${i}]`, lib: m.lib, approved: m.approved, item: m }));
+  return out;
+}
+export const isApproved = (x) => x?.approved !== false;
+// Clips that wait for the user's approval.
+export const pendingClips = (e) => libClips(e).filter((c) => c.approved === false);
+// Approve one (by item id, or "bg0" for the start segment); true if something changed.
+export function approveClip(e, id) {
+  for (const c of pendingClips(e)) {
+    if (c.start ? id === "bg0" : c.item.id === id) {
+      if (c.start) e.bg0approved = true; else c.item.approved = true;
+      return true;
+    }
+  }
+  return false;
+}
+
+// ---- easing -------------------------------------------------------------------------------------------------
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+const smooth = (x) => x * x * (3 - 2 * x);
+const inOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const outCubic = (x) => 1 - Math.pow(1 - x, 3);
+const inCubic = (x) => x * x * x;
+const outBack = (x) => { const c = 1.6; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
 const sorted = (list) => [...list].sort((a, b) => a.t - b.t);
 
 // ---- camera -------------------------------------------------------------------------------------------------
@@ -90,17 +241,23 @@ export function cameraAt(edit, t, shots) {
   return cur;
 }
 
-// ---- effects (effects.js) ------------------------------------------------------------------------------------
+// ---- effects ------------------------------------------------------------------------------------------------
 // -> {fx: {x, y, rotY, sx, sy, hidden} for stage.place(), zoom: camera distance factor (punch)}.
 // size = stage.size (model width/height in m); side = how far "out of frame" is to the side (from the body shot).
-const isIo = (e) => !!EFFECTS[e.type]?.io;
 function inOutState(effects, t) {
   // Out of frame at t? = after an exit that ended with no enter since, or before a first enter.
-  const io = sorted(effects.filter(isIo));
+  const io = sorted(effects.filter((e) => e.type === "enter" || e.type === "exit"));
   let last = null;
   for (const e of io) { if (e.t <= t) last = e; else break; }
-  if (!last) return EFFECTS[io[0]?.type]?.io === "in" ? io[0] : null;
-  return EFFECTS[last.type].io === "out" && t >= last.t + last.dur ? last : null;
+  if (!last) return io[0]?.type === "enter" ? io[0] : null;
+  return last.type === "exit" && t >= last.t + last.dur ? last : null;
+}
+function away(dir, q, size, side) {
+  // q = 1 fully away, 0 in place.
+  if (dir === "left") return { x: -side * q };
+  if (dir === "down") return { y: -size.h * 1.15 * q };
+  if (dir === "pop") return { sx: Math.max(0.001, 1 - q), sy: Math.max(0.001, 1 - q) };
+  return { x: side * q }; // right
 }
 export function effectsAt(edit, t, size, shots) {
   const fx = { x: 0, y: 0, rotY: 0, sx: 1, sy: 1, hidden: false };
@@ -108,13 +265,29 @@ export function effectsAt(edit, t, size, shots) {
   const side = shots ? 2 * shots.body.dist * TAN * 9 / 16 * 0.5 + size.w * 0.6 : size.w * 1.5;
   const out = inOutState(edit.effects, t);
   if (out) { fx.hidden = true; return { fx, zoom }; }
-  for (const e of edit.effects) {
-    const def = EFFECTS[e.type];
-    if (!def || t < e.t || t > e.t + e.dur) continue;
-    const o = def.apply({ p: clamp01((t - e.t) / e.dur), s: e.strength || 1, e, size, side });
-    if (o.zoom !== undefined) zoom *= o.zoom;
+  const add = (o) => {
     if (o.x) fx.x += o.x; if (o.y) fx.y += o.y; if (o.rotY) fx.rotY += o.rotY;
     if (o.sx !== undefined) fx.sx *= o.sx; if (o.sy !== undefined) fx.sy *= o.sy;
+  };
+  for (const e of edit.effects) {
+    if (t < e.t || t > e.t + e.dur) continue;
+    const p = clamp01((t - e.t) / e.dur), s = e.strength || 1;
+    if (e.type === "punch") {
+      const env = p < 0.12 ? outCubic(p / 0.12) : 1 - inOut((p - 0.12) / 0.88);
+      zoom *= 1 + 0.35 * s * env;
+    } else if (e.type === "bounce") {
+      const hops = Math.max(1, Math.round(e.dur / 450)), q = (p * hops) % 1;
+      const y = size.h * 0.22 * s * 4 * q * (1 - q);
+      const land = 1 - smooth(clamp01(Math.min(q, 1 - q) / 0.12)); // squash near each landing
+      const squash = p >= 1 ? 0 : 0.1 * s * land;
+      add({ y, sy: 1 - squash, sx: 1 + squash * 0.5 });
+    } else if (e.type === "spin") {
+      add({ rotY: 2 * Math.PI * (s > 1 ? 2 : 1) * inOut(p) });
+    } else if (e.type === "enter") {
+      add(away(e.dir, e.dir === "pop" ? 1 - outBack(p) : 1 - outCubic(p), size, side));
+    } else if (e.type === "exit") {
+      add(away(e.dir, inCubic(p), size, side));
+    }
   }
   return { fx, zoom };
 }

@@ -1,4 +1,4 @@
-// Face tracking: MediaPipe Face Landmarker on the front camera (docs/rec/live.md, "Modules").
+// Face tracking: MediaPipe Face Landmarker on the front camera (docs/phone_recording.md, "Tracking").
 // 52 ARKit-style blendshapes + a 4x4 head transform per frame. GPU delegate first, CPU if the phone refuses it.
 import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
 

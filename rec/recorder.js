@@ -1,4 +1,4 @@
-// Recording: the canvas (captureStream) + an audio track -> MediaRecorder (docs/rec/live.md, "Modules").
+// Recording: the canvas (captureStream) + an audio track -> MediaRecorder (docs/phone_recording.md, "Recording").
 // MP4 when the browser can make it (newer Android Chrome; Instagram takes it as is), otherwise WebM.
 // A live take also records the mic alone (a second MediaRecorder) for the performance file (take.js).
 
