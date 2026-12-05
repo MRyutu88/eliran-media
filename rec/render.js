@@ -6,14 +6,21 @@
 // A background video (version 8, video.js) gives the exact frame of each output frame (the render waits for it), and
 // its sound is mixed with the voice (layers.js mixAudio, the same mix the editor plays).
 // Hat physics (spring bones) run on a fixed 1/60 s step from a settled start, so two renders give the same frames.
-import { Muxer, ArrayBufferTarget } from "mp4-muxer";
-import { sceneAt, applyScene } from "./edit.js?v=12";
-import { processVoice } from "./voice.js?v=12";
-import { composite, mixAudio, videoNeeds } from "./layers.js?v=12";
-import { audioOf } from "./video.js?v=12";
-import { loadFonts } from "./text.js?v=12";
+// Since version 13 (docs/phone_recording.md, "Cuts, markers and subtitles"): the video is the output, the take minus
+// the edit's cuts (frame f = output time f/fps -> take time outToTake), the sound is cut the same way (cuts.js), clips
+// that wait for approval are left out (edit.js withoutPending), subtitles are drawn (subs.js), and the MP4 is written
+// as Blob parts (moov at the end) instead of one ArrayBuffer, so a 5-minute take does not hold the file in memory.
+import { Muxer, StreamTarget } from "mp4-muxer";
+import { sceneAt, applyScene, outToTake, outLength, withoutPending } from "./edit.js?v=13";
+import { cutBuffer } from "./cuts.js?v=13";
+import { subPages } from "./subs.js?v=13";
+import { processVoice } from "./voice.js?v=13";
+import { composite, mixAudio, videoNeeds } from "./layers.js?v=13";
+import { audioOf } from "./video.js?v=13";
+import { loadFonts } from "./text.js?v=13";
 
 const PHYS_DT = 1 / 60, SETTLE = 90; // physics step; steps at the start pose before frame 0 so the hat is at rest
+const CUT_SETTLE = 30; // at a cut (version 13) the hat starts again from rest and settles at the new pose
 export const SIZES = { "720": [720, 1280], "1080": [1080, 1920] };
 
 // H.264 profiles to try, best first. Level 4.2 covers 1080x1920 at 60 fps; the level is only an upper bound.
@@ -49,13 +56,15 @@ export async function support() {
 // bitmaps = the edit's decoded images (layers.js, Map id -> ImageBitmap); videos = Map id -> VideoSource (video.js)
 // opts: {size: "720"|"1080", fps: 30|60, ss: 1|2, onProgress({frame, frames, fps}), signal: {cancel}}
 // -> {blob (video/mp4), ms, frames, fps, w, h, codec, audio}
-export async function renderTake({ stage, pose, edit, take, opts, voice, bitmaps, videos }) {
+export async function renderTake({ stage, pose, edit: draft, take, opts, voice, bitmaps, videos }) {
   const [w, h] = SIZES[opts.size] || SIZES["720"], fps = opts.fps || 30, ss = opts.ss || 1;
-  const durationMs = take.header.durationMs, frames = Math.max(1, Math.round(durationMs / 1000 * fps));
+  const edit = withoutPending(draft); // pending clips (approved: false) never go into the video
+  const takeMs = take.header.durationMs, durationMs = outLength(edit, takeMs);
+  const frames = Math.max(1, Math.round(durationMs / 1000 * fps)), pages = subPages(edit.subs);
   const bitrate = Math.round((w * h * fps) * (fps > 30 ? 0.12 : 0.16)); // ~8.8 Mbps 720p60, ~10 Mbps 1080p30
   const vcfg = await pickVideoConfig(w, h, fps, bitrate);
   if (!vcfg) throw new Error("no-h264");
-  if (edit.texts?.length) await loadFonts(); // texts (version 10) are drawn with the page's own fonts
+  if (edit.texts?.length || edit.subs?.words?.length) await loadFonts(); // texts and subtitles use the page's own fonts
 
   // ---- audio: the mic file decoded and processed, plus the background videos' sound, mixed on the take clock
   // (the voice shifted by audio.startMs after t0), cut to the video length
@@ -71,16 +80,18 @@ export async function renderTake({ stage, pose, edit, take, opts, voice, bitmaps
     }
     const sr = vbuf?.sampleRate || 48000, sounds = new Map();
     for (const [id, src] of videos || []) if (src?.audio && src.blob) sounds.set(id, await audioOf(src.blob, sr));
-    const buf = mixAudio({ voice: vbuf, voiceStart: take.header.audio?.startMs ?? 0, edit, sounds, lengthMs: frames * 1000 / fps, sampleRate: sr });
+    const mix = mixAudio({ voice: vbuf, voiceStart: take.header.audio?.startMs ?? 0, edit, sounds, lengthMs: takeMs, sampleRate: sr });
+    const buf = cutBuffer(mix, edit, takeMs); // the output's sound: the cut parts out, a 6 ms fade at each join
     const acfg = buf && await pickAudioConfig(buf.sampleRate, buf.numberOfChannels);
     if (acfg) audio = { buf, ...acfg };
   } catch (e) { console.warn("render audio", e); }
 
+  const sink = blobSink();
   const muxer = new Muxer({
-    target: new ArrayBufferTarget(),
+    target: new StreamTarget({ onData: sink.write }),
     video: { codec: "avc", width: w, height: h, frameRate: fps },
     audio: audio ? { codec: audio.mux, numberOfChannels: audio.buf.numberOfChannels, sampleRate: audio.buf.sampleRate } : undefined,
-    fastStart: "in-memory",
+    fastStart: false, // samples are written as they come (moov at the end): the memory stays flat for long takes
     firstTimestampBehavior: "offset",
   });
   let fail = null;
@@ -95,7 +106,7 @@ export async function renderTake({ stage, pose, edit, take, opts, voice, bitmaps
   stage.setSize(w * ss, h * ss);
   stage.background(null); // Eliran on a transparent clear; the background is a layer
   const vrm = stage.vrm, gl = stage.renderer.domElement;
-  const setAt = (t) => { pose.at(t); applyScene(stage, sceneAt(edit, t, stage)); };
+  const setAt = (o) => { const t = outToTake(edit, o); pose.at(t); applyScene(stage, sceneAt(edit, t, stage)); }; // o = output ms
   try {
     vrm.springBoneManager?.reset();
     setAt(0);
@@ -105,22 +116,24 @@ export async function renderTake({ stage, pose, edit, take, opts, voice, bitmaps
     for (let f = 0; f < frames; f++) {
       if (opts.signal?.cancel) throw new Error("cancel");
       if (fail) throw fail;
-      const t = f * 1000 / fps;
+      const o = f * 1000 / fps, t = outToTake(edit, o); // output time -> take time (the cuts left out)
       // physics: fixed 1/60 s steps up to this frame, the pose/effects set at each step's time
-      while (physT + PHYS_DT * 1000 <= t + 1e-6) {
+      while (physT + PHYS_DT * 1000 <= o + 1e-6) {
+        const jump = outToTake(edit, physT + PHYS_DT * 1000) - outToTake(edit, physT) > PHYS_DT * 1000 + 1;
         physT += PHYS_DT * 1000;
         setAt(physT);
+        if (jump) { vrm.springBoneManager?.reset(); for (let i = 0; i < CUT_SETTLE; i++) vrm.update(PHYS_DT); } // over a cut
         vrm.update(PHYS_DT);
       }
       // 30 and 60 fps land on the 1/60 grid, so the last step above was at exactly t (frame 0 = the settled start).
       // Off the grid: the pose of t without another physics step (vrm.update(0) would still move the springs).
-      if (Math.abs(physT - t) > 1e-3 && f > 0) {
-        setAt(t);
+      if (Math.abs(physT - o) > 1e-3 && f > 0) {
+        setAt(o);
         vrm.humanoid.update(); vrm.expressionManager?.update(); vrm.nodeConstraintManager?.update();
       }
       stage.renderer.render(stage.scene, stage.camera);
       for (const n of videoNeeds(edit, t)) { const v = videos?.get(n.vid); if (v) await v.frameAt(n.ms); } // exact frames
-      composite(g, w, h, edit, t, gl, bitmaps, {}, videos); // ss = 2: Eliran scaled down, each output pixel = 2x2 rendered pixels
+      composite(g, w, h, edit, t, gl, bitmaps, { pages }, videos); // ss = 2: Eliran scaled down, each output pixel = 2x2 rendered pixels
       window.__rec?.probeRender?.(f, g); // local tests only: read the composed frame before encoding
       const frame = new VideoFrame(out, { timestamp: Math.round(f * 1e6 / fps), duration: Math.round(1e6 / fps) });
       venc.encode(frame, { keyFrame: f % (fps * 2) === 0 });
@@ -133,14 +146,48 @@ export async function renderTake({ stage, pose, edit, take, opts, voice, bitmaps
     await venc.flush();
     if (fail) throw fail;
 
-    if (audio) await encodeAudio(audio, 0, frames * 1000 / fps, muxer); // the mix is on the take clock already
+    if (audio) await encodeAudio(audio, 0, frames * 1000 / fps, muxer); // the cut mix is on the output clock
     muxer.finalize();
-    const blob = new Blob([muxer.target.buffer], { type: "video/mp4" });
+    const blob = await sink.blob("video/mp4");
     return { blob, ms: frames * 1000 / fps, frames, fps, w, h, codec: vcfg.codec, audio: audio?.mux ?? null };
   } finally {
     try { venc.close(); } catch { /* closed */ }
     stage.setSize(720, 1280);
   }
+}
+
+// The muxer's output as Blob parts: sequential writes are gathered into 8 MB parts (Chrome keeps big Blobs out of the
+// page's memory, on disk when needed); a write before the end (the mdat size at finalize) is applied at the end.
+export function blobSink(PART = 8 << 20) {
+  const parts = [], patches = [];
+  let pending = [], pendingBytes = 0, end = 0;
+  const flush = () => { if (pending.length) { parts.push(new Blob(pending)); pending = []; pendingBytes = 0; } };
+  return {
+    write(data, pos) {
+      let d = data, p = pos;
+      if (p < end) { // overwrites what was written: kept for later (the part may be a Blob already)
+        const n = Math.min(d.byteLength, end - p);
+        patches.push({ pos: p, data: d.slice(0, n) });
+        d = d.subarray(n); p += n;
+        if (!d.byteLength) return;
+      }
+      if (p !== end) throw new Error(`mp4 write at ${p}, expected ${end}`);
+      pending.push(d.slice()); pendingBytes += d.byteLength; end += d.byteLength;
+      if (pendingBytes >= PART) flush();
+    },
+    async blob(type) {
+      flush();
+      let all = new Blob(parts, { type });
+      if (patches.length) { // only the start of the file gets patched: rebuild that piece
+        const upto = Math.max(...patches.map((x) => x.pos + x.data.byteLength));
+        const head = new Uint8Array(await all.slice(0, upto).arrayBuffer());
+        for (const x of patches) head.set(x.data, x.pos);
+        all = new Blob([head, all.slice(upto)], { type });
+      }
+      return all;
+    },
+    get bytes() { return end; },
+  };
 }
 
 async function encodeAudio(audio, startMs, lengthMs, muxer) {

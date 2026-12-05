@@ -3,20 +3,20 @@
 // (play, share, save, delete) -> "נגן מחדש" drives Eliran from the file, and can record that to a new video ->
 // "ערוך" opens the timeline editor on the take (editor.js), which renders the edit offline to an MP4 (render.js).
 // Text in Hebrew; values from files are set with textContent.
-import { createStage } from "./avatar.js?v=12";
-import { createTracker } from "./tracking.js?v=12";
-import { FaceRig } from "./mapping.js?v=12";
-import { startRecording, pickType, frameDrawn } from "./recorder.js?v=12";
-import { TakeWriter, readTake, createReplay, EXT } from "./take.js?v=12";
-import { createEditor } from "./editor.js?v=12";
-import { mediaIds } from "./layers.js?v=12";
-import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=12";
-import { createStudio } from "./studio.js?v=12";
-import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=12";
+import { createStage } from "./avatar.js?v=13";
+import { createTracker } from "./tracking.js?v=13";
+import { FaceRig } from "./mapping.js?v=13";
+import { startRecording, pickType, frameDrawn } from "./recorder.js?v=13";
+import { TakeWriter, readTake, createReplay, EXT } from "./take.js?v=13";
+import { createEditor } from "./editor.js?v=13";
+import { mediaIds } from "./layers.js?v=13";
+import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=13";
+import { createStudio } from "./studio.js?v=13";
+import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=13";
 
 // Must match <meta name="rec-version"> in index.html. A different value = the phone mixed cached files from two
 // versions: reload once with a fresh URL (index.html then comes fresh and asks for matching files).
-const REC_VERSION = "12";
+const REC_VERSION = "13";
 if (document.querySelector('meta[name="rec-version"]')?.content !== REC_VERSION) {
   const key = "rec-reload-" + REC_VERSION;
   if (!sessionStorage.getItem(key)) {
@@ -25,7 +25,7 @@ if (document.querySelector('meta[name="rec-version"]')?.content !== REC_VERSION)
   }
   throw new Error("stale index.html");
 }
-const MAX_MS = 90_000; // longest take (25.11: 90 s until the user decides otherwise)
+const MAX_MS = 300_000; // longest take: 5 minutes since version 13 (studio plan, session 3; the render streams the MP4)
 const fmt = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const $ = (id) => document.getElementById(id);
 const ui = {
@@ -866,7 +866,19 @@ ui.setReset.onclick = () => {
 };
 
 // ---- the studio ("🎬 סטודיו", studio.js): send takes, ask the PC for clips, get clips and projects back ----------------
-const studio = createStudio({ idb, allTakes, putTake, putMedia, getMedia, openEditor: (t) => openEditor(t), openSettings, download, say });
+const studio = createStudio({ idb, allTakes, putTake, putMedia, getMedia, openEditor: (t) => openEditor(t), openSettings, download, say, setTranscript });
+// The PC's transcript of a sent take (studio.js, version 13): kept on the take as `transcript` {words [{w, t, d}] on the
+// take clock, lang, model, at}; the editor's "💬 כתוביות" offers it. -> true when stored.
+async function setTranscript(takeId, tx) {
+  const t = (await allTakes()).find((x) => x.id === takeId);
+  if (!t) return false;
+  const words = tx.words.filter((w) => typeof w?.w === "string" && Number.isFinite(w.t) && Number.isFinite(w.d));
+  t.transcript = { words, lang: tx.lang || "", model: tx.model || "", at: tx.at || Date.now() };
+  const open = editor.state?.rec;
+  if (open?.id === takeId) open.transcript = t.transcript; // the editor saves its own record: keep it there too
+  await putTake(open?.id === takeId ? open : t);
+  return true;
+}
 
 // The service worker (sw.js, version 12) = the Web Share Target of manifest.webmanifest: "שתף ← חדר ההקלטה" stores the
 // video as a studio clip and opens this page with ?shared=<lib>; the studio panel shows it. Nothing else is cached.

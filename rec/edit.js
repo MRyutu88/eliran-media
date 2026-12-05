@@ -43,6 +43,8 @@
 //              the take minus the cuts: output time -> take time with outToTake(), back with takeToOut(), the output's
 //              length with outLength(). Keys, effects etc. inside a cut are simply not seen. This is the meaning that
 //              changed: a version 1 reader would play the cut parts, so it must refuse version 2.
+//              auto: true = made by "🔇 הסר שתיקות" (cuts.js; "↺ החזר שתיקות" removes only those). Since page version
+//              13 the editor plays and the render makes the output (cut parts left out; the timeline closes over them).
 //     markers: [{id, t, note, link?}]  the user's points (a note, maybe a link to a clip or a page) at take time t.
 //     subs:    {words: [{w, t, d}], style} | null   word-timed subtitles: word w from take time t for d ms (from
 //              scripts/studio.py transcribe, transcript.json has the same words on the clip's own clock).
@@ -56,8 +58,9 @@
 //     lib:      the Studio library id the clip came from (studio/library/<lib>/, docs/studio.md).
 //     approved: false = a clip Claude suggested that waits for the user's approval; the editor shows it as pending
 //              and the render leaves it out until it is approved. Absent or true = approved (the user's own clips).
+//              setClipApproval() approves or rejects by media id; withoutPending() is the edit the render uses.
 // A new optional field = same version; a changed meaning = a new version (readers refuse newer versions).
-import { BG } from "./avatar.js?v=12";
+import { BG } from "./avatar.js?v=13";
 
 export const EDIT_VERSION = 2;
 export const SUB_STYLE = { font: "rubik", color: "#FFF6EE", hot: "#FFD23F", size: 0.075, y: 0.52, words: 4 };
@@ -169,6 +172,24 @@ export function takeToOut(edit, t) {
   }
   return t - removed;
 }
+// The edit's cuts kept tidy (the editor stores them this way): sorted, overlapping or touching ones merged into one
+// with the first one's id, `auto` only when every merged cut was a silence (so "↺ החזר שתיקות" never undoes a cut of
+// the user's), empty ones dropped. -> a new list.
+export function mergeCuts(cuts) {
+  const out = [];
+  for (const c of [...(cuts || [])].filter((c) => c.to > c.from).sort((a, b) => a.from - b.from)) {
+    const last = out[out.length - 1];
+    if (last && c.from <= last.to) {
+      last.to = Math.max(last.to, c.to);
+      if (!c.auto) delete last.auto;
+    } else {
+      const x = { id: c.id || newId(), from: Math.max(0, Math.round(c.from)), to: Math.round(c.to) };
+      if (c.auto) x.auto = true;
+      out.push(x);
+    }
+  }
+  return out;
+}
 export const isCut = (edit, t) => normCuts(edit.cuts).some((c) => t >= c.from && t < c.to);
 // The output's length for a take of `takeDur` ms.
 export const outLength = (edit, takeDur) => takeToOut(edit, takeDur);
@@ -208,6 +229,40 @@ export function approveClip(e, id) {
     }
   }
   return false;
+}
+
+// The clip fields of a background segment (bg0<key> on the start segment): what goes when a clip is rejected.
+const CLIP_KEYS = ["img", "fit", "kb", "vid", "vfrom", "vto", "vend", "layout", "vol", "vx", "vy", "vw", "lib", "approved"];
+function stripClip(seg, start, e) {
+  for (const k of CLIP_KEYS) { if (start) delete e["bg0" + k]; else delete seg[k]; }
+}
+// The media id a clip slot shows (its video or image).
+const slotMedia = (c) => (c.start ? c.item.bg0vid || c.item.bg0img : c.item.vid || c.item.img);
+// Approve (ok = true) or reject (false) every pending slot that shows media id `mid` (a clip can go on over several
+// background changes). Rejecting takes the clip out: a pop-up item is removed, a background segment keeps only its
+// color. -> how many slots changed.
+export function setClipApproval(e, mid, ok) {
+  let n = 0;
+  for (const c of pendingClips(e)) {
+    if (slotMedia(c) !== mid) continue;
+    n++;
+    if (ok) { if (c.start) e.bg0approved = true; else c.item.approved = true; continue; }
+    if (c.start) stripClip(null, true, e);
+    else if (e.media?.includes(c.item)) e.media.splice(e.media.indexOf(c.item), 1);
+    else stripClip(c.item, false, e);
+  }
+  return n;
+}
+// The edit as it goes into the video: clips that wait for approval are left out (a copy; the edit is not changed).
+export function withoutPending(e) {
+  if (!pendingClips(e).length) return e;
+  const c = structuredClone(e);
+  for (const p of pendingClips(c)) {
+    if (p.start) stripClip(null, true, c);
+    else if (c.media.includes(p.item)) c.media.splice(c.media.indexOf(p.item), 1);
+    else stripClip(p.item, false, c);
+  }
+  return c;
 }
 
 // ---- easing -------------------------------------------------------------------------------------------------

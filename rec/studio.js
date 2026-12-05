@@ -7,13 +7,15 @@
 //     (received()). "📂 קליפ מהגלריה" stores a picked video the same way.
 //   - "💻 אם המחשב דלוק" (the fallback): requests/<req>.json {url, from, to}; the PC downloads it and answers in the same file
 //     (status working/done/failed, lib), with the cut 720p clip in media/<lib>/.
+//   - the transcript of a sent take (version 13): the PC transcribes its voice and puts inbox/<req>/transcript.json
+//     (words on the take clock); sync() stores it on the take (ctx.setTranscript) for "💬 כתוביות" in the editor.
 //   - clips and projects come back into IndexedDB ("files" store, keys "studio:clip:<lib>", no database upgrade, and
 //     app.js gcMedia only drops "media:" keys). A project opens in the editor on its take: the clips it uses are
 //     copied into "media:<id>" entries first.
 // Git Data API only (blobs, trees, commits, refs): GitHub refuses blobs over ~40 MB, so a file over PART is stored as
 // <path>.000, .001, ... and joined when read (scripts/studio_sync.py does the same). The token (fine-grained, Contents
 // read/write on eliran-studio only) is kept in this browser's localStorage and goes only to api.github.com.
-import { readTake, EXT } from "./take.js?v=12";
+import { readTake, EXT } from "./take.js?v=13";
 
 const CFG_KEY = "eliran-studio", STATE_KEY = "eliran-studio-state";
 const REPO = "MRyutu88/eliran-studio", API = "https://api.github.com", PART = 32 * 2 ** 20;
@@ -148,7 +150,7 @@ export function createStudio(ctx) {
   const ui = { panel: document.getElementById("studio"), body: document.getElementById("st-body"), note: document.getElementById("st-note"),
     sync: document.getElementById("st-sync"), close: document.getElementById("st-close"), btn: document.getElementById("studio-btn") };
   let cfg = loadCfg(), api = cfg.token ? makeApi(cfg) : null, state = loadState();
-  let remote = { head: null, tree: null, requests: [], media: {}, projects: [], received: new Set(), at: 0 };
+  let remote = { head: null, tree: null, requests: [], media: {}, projects: [], received: new Set(), transcripts: new Map(), at: 0 };
   let clips = new Map(); // lib -> local clip record (without the blob)
   let sending = null, busy = false, timer = null, lastErr = "", progress = null, viewing = null, viewUrl = null;
   let arrived = null; // {ok, libs}: what came in by a share / the gallery, shown on top until "✓ הבנתי"
@@ -174,20 +176,28 @@ export function createStudio(ctx) {
       const head = await api.head();
       if (head.commit !== remote.head) {
         const tree = await api.tree(head);
-        const requests = [], media = {}, projects = [], received = new Set();
+        const requests = [], media = {}, projects = [], received = new Set(), transcripts = new Map();
         for (const [p, e] of Object.entries(tree)) {
           let m;
           if (/^requests\/[\w.-]+\.json$/.test(p)) requests.push(await readJson(e.sha));
           else if ((m = /^media\/([\w.-]+)\/info\.json$/.exec(p))) media[m[1]] = await readJson(e.sha);
           else if (/^projects\/[\w.-]+\/project\.json$/.test(p)) projects.push(await readJson(e.sha));
           else if ((m = /^inbox\/([\w.-]+)\/received\.json$/.exec(p))) received.add(m[1]);
+          else if ((m = /^inbox\/([\w.-]+)\/transcript\.json$/.exec(p))) transcripts.set(m[1], e.sha);
         }
         requests.sort((a, b) => (b.at || 0) - (a.at || 0));
         projects.sort((a, b) => (b.updated || 0) - (a.updated || 0));
-        remote = { head: head.commit, tree, requests, media, projects, received, at: Date.now() };
+        remote = { head: head.commit, tree, requests, media, projects, received, transcripts, at: Date.now() };
       } else remote.at = Date.now();
       lastErr = "";
       await loadClips();
+      // the transcripts of this phone's sent takes go onto the takes (once; a newer one replaces it)
+      for (const [takeId, s] of Object.entries(state.sent)) {
+        const sha = remote.transcripts.get(s.req);
+        if (!sha || s.tx === sha) continue;
+        const tx = await readJson(sha);
+        if (Array.isArray(tx?.words) && (await ctx.setTranscript(takeId, tx))) { s.tx = sha; saveState(); }
+      }
       // the clips of this phone's own requests come by themselves
       for (const r of remote.requests) {
         if (r.status === "done" && r.lib && state.requests[r.id] && !clips.has(r.lib) && remote.media[r.lib]) await fetchClip(r.lib);
@@ -227,8 +237,10 @@ export function createStudio(ctx) {
   // -- sending a take
   async function sendTake(t, { notes, links, withEdit, files }) {
     const req = newId("i"), items = [{ name: `take.${EXT}`, blob: t.perf, type: "application/octet-stream" }];
+    let audioStartMs = null; // where the voice starts on the take clock (the PC shifts the transcript by it)
     try {
       const data = await readTake(t.perf);
+      audioStartMs = data.header.audio?.startMs ?? null;
       if (data.audio) {
         const ty = data.audio.type || "audio/webm";
         items.push({ name: `voice.${ty.includes("mp4") ? "m4a" : ty.includes("ogg") ? "ogg" : "webm"}`, blob: data.audio, type: ty });
@@ -241,7 +253,7 @@ export function createStudio(ctx) {
     const changes = {};
     for (const it of items) Object.assign(changes, await api.write(`inbox/${req}/${it.name}`, it.blob, (n) => { done += n; progress = { ...progress, done }; paintProgress(); }));
     const meta = { format: "eliran-studio-inbox", version: 1, id: req, kind: "take", by: "phone", at: Date.now(),
-      take: { id: t.id, name: t.name, ms: t.ms, at: t.at, videoType: t.videoType, dets: t.dets }, opId: t.opId || null,
+      take: { id: t.id, name: t.name, ms: t.ms, at: t.at, videoType: t.videoType, dets: t.dets, audioStartMs }, opId: t.opId || null,
       notes, links, markers: t.edit?.markers || [], edit: withEdit && t.edit ? t.edit : null,
       files: items.map((x) => ({ name: x.name, bytes: x.blob.size, type: x.type, ...(x.orig ? { orig: x.orig } : {}) })) };
     changes[`inbox/${req}/request.json`] = await api.putBlob(new Blob([JSON.stringify(meta, null, 1)], { type: "application/json" }));
@@ -557,6 +569,7 @@ export function createStudio(ctx) {
       const li = mk("li"), head = mk("div", "st-row");
       const got = remote.received.has(s.req);
       head.append(mk("b", "", s.name || s.req), mk("span", "badge " + (got ? "done" : "st-new"), got ? "✓ הגיע למחשב" : "⏳ עוד לא נאסף"));
+      if (s.tx) head.append(mk("span", "badge done", "📝 תמלול בעורך"));
       li.append(head, mk("span", "st-meta", when(s.at)));
       ul.append(li);
     }

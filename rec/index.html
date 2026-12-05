@@ -128,15 +128,15 @@
   #ed-play { background: var(--hot); color: var(--ink); font-weight: 700; min-width: 52px; }
   #ed-time { white-space: nowrap; direction: ltr; font: 13px ui-monospace, Consolas, monospace; color: var(--dim); }
   #ed-title { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
-  #ed-tl { position: relative; height: 190px; overflow: hidden; background: #110c16; border-radius: 10px; touch-action: none;
+  #ed-tl { position: relative; height: 216px; overflow: hidden; background: #110c16; border-radius: 10px; touch-action: none;
            user-select: none; -webkit-user-select: none; }
   #ed-content { position: absolute; top: 0; bottom: 0; right: 50%; will-change: transform; z-index: 1; }
   .ed-ruler { position: absolute; top: 0; height: 18px; left: 0; right: 0; }
   .ed-ruler span { position: absolute; top: 0; height: 18px; border-right: 1px solid var(--line); padding-right: 3px;
                    font: 10px/18px ui-monospace, Consolas, monospace; color: var(--dim); direction: ltr; }
   .ed-ruler span.half { height: 6px; }
-  .ed-row { position: absolute; left: 0; right: 0; height: 32px; background: rgba(58,44,69,.45); border-radius: 6px; }
-  .it { position: absolute; top: 3px; bottom: 3px; border-radius: 6px; font-size: 12px; line-height: 26px; padding: 0 6px;
+  .ed-row { position: absolute; left: 0; right: 0; height: 26px; background: rgba(58,44,69,.45); border-radius: 6px; }
+  .it { position: absolute; top: 2px; bottom: 2px; border-radius: 6px; font-size: 12px; line-height: 22px; padding: 0 6px;
         overflow: hidden; white-space: nowrap; color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); }
   .it.sel { outline: 2px solid var(--hot); outline-offset: 1px; z-index: 2; }
   .it.img { background-size: auto 100%; background-repeat: repeat-x; background-position: right center; color: #fff;
@@ -147,7 +147,24 @@
   .ed-warn { font-size: 12px; color: var(--raspberry); font-weight: 700; align-self: center; }
   /* the strip names sit under the blocks (shown where a strip is empty) */
   .ed-names { position: absolute; top: 18px; right: 6px; pointer-events: none; display: flex; flex-direction: column; z-index: 0; }
-  .ed-names span { height: 34px; line-height: 32px; font-size: 10px; color: var(--dim); }
+  .ed-names span { height: 28px; line-height: 26px; font-size: 10px; color: var(--dim); }
+  /* version 13: cut marks on the ruler, the part being marked for a cut, pending clips, blocks inside a cut */
+  .it.cutmark { top: 0; bottom: auto; height: 18px; width: 22px; padding: 0; line-height: 18px; text-align: center; font-size: 12px;
+                background: var(--raspberry); color: #fff; border-radius: 9px; z-index: 2; }
+  .ed-range { position: absolute; top: 18px; bottom: 0; background: rgba(232,69,107,.28); border-inline: 2px solid var(--raspberry);
+              pointer-events: none; z-index: 1; }
+  .it.pending { background-image: repeating-linear-gradient(135deg, rgba(255,210,63,.55) 0 6px, transparent 6px 12px) !important;
+                outline: 1px dashed var(--hot); }
+  .it.gone { opacity: .45; }
+  #ed-pending { padding: 7px 10px; font-size: 13px; font-weight: 700; background: rgba(255,210,63,.14); color: var(--hot);
+                border: 1px dashed var(--hot); border-radius: 10px; }
+  .ed-pend { margin: 0; font-size: 13px; color: var(--hot); }
+  .ed-words { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ed-word { font: 16px system-ui, sans-serif; background: #110c16; color: var(--cream); border: 1px solid var(--line);
+             border-radius: 8px; padding: 6px 8px; min-width: 2.5em; }
+  .ed-word:focus { outline: 2px solid var(--hot); }
+  #ed-add2 { gap: 6px; }
+  #ed-add2 button { padding: 9px 2px; font-size: 14px; white-space: nowrap; }
   #ed-head { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; background: var(--raspberry); pointer-events: none; z-index: 3; }
   #ed-sheet { background: var(--card); border-radius: 12px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
               max-height: 34vh; overflow-y: auto; }
@@ -274,9 +291,10 @@
     <button id="ed-zin" aria-label="הגדל ציר זמן">+</button>
     <button id="ed-set" aria-label="הגדרות">⚙</button>
   </div>
+  <button id="ed-pending" hidden></button>
   <div id="ed-tl">
     <div id="ed-content"></div>
-    <div class="ed-names"><span>מצלמה</span><span>אפקטים</span><span>רקע</span><span>תמונות</span><span>טקסט</span></div>
+    <div class="ed-names"><span>מצלמה</span><span>אפקטים</span><span>רקע</span><span>תמונות</span><span>טקסט</span><span>כתוביות</span><span>סמנים</span></div>
     <div id="ed-head"></div>
   </div>
   <div id="ed-add" class="row">
@@ -287,6 +305,11 @@
     <button id="ed-add-text">+ טקסט</button>
     <input id="ed-pick" type="file" accept="image/*" hidden>
     <input id="ed-pick-vid" type="file" accept="video/mp4,video/quicktime,video/*" hidden>
+  </div>
+  <div id="ed-add2" class="row">
+    <button id="ed-add-cut">✂ חיתוך</button>
+    <button id="ed-add-subs">💬 כתוביות</button>
+    <button id="ed-add-mark">📍 סמן</button>
   </div>
   <div id="ed-sheet" hidden>
     <div class="ed-sh-top">
@@ -358,7 +381,7 @@
 <!-- REC_VERSION: bump it here, in app.js and in every local import ("?v=") on each publish (docs/phone_recording.md,
      "Updates and the phone's cache"). GitHub Pages lets the phone cache each file for 10 minutes; mixed old/new files
      crashed the page on "טוען…" (25.11). -->
-<meta name="rec-version" content="12">
+<meta name="rec-version" content="13">
 <script>
   // Boot guard: if the page code fails to load or crashes before it starts, say so (with a fresh reload) instead of
   // "טוען…" forever.
@@ -381,6 +404,6 @@
     setTimeout(function () { fail("לקח יותר מדי זמן, אולי אין אינטרנט"); }, 40000);
   })();
 </script>
-<script type="module" src="app.js?v=12" onerror="__recBootFail('קובץ חסר')"></script>
+<script type="module" src="app.js?v=13" onerror="__recBootFail('קובץ חסר')"></script>
 </body>
 </html>

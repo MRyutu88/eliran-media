@@ -7,9 +7,10 @@
 // the caller has set to the right time first (videoNeeds: the editor asks without waiting, the render waits).
 // Layouts per segment: "full" (the video on the whole frame, Eliran over it), "split" (video in the top half, Eliran in
 // the bottom half on the segment color), "corner" (a small window in front of Eliran, dragged like an image).
-import { BG } from "./avatar.js?v=12";
-import { drawVideo } from "./video.js?v=12";
-import { textCanvas, charCount, REF } from "./text.js?v=12";
+import { BG } from "./avatar.js?v=13";
+import { drawVideo } from "./video.js?v=13";
+import { textCanvas, charCount, REF } from "./text.js?v=13";
+import { drawSubs } from "./subs.js?v=13";
 
 export const MAX_SIDE = 2048; // decode size cap: enough for 1080x1920 with the slow zoom, small enough for a phone
 export const ANIMS = { pop: "צץ", slide: "החלקה", fade: "הופעה", cut: "חיתוך" };
@@ -55,7 +56,8 @@ export async function decode(blob) {
 // ---- background ----------------------------------------------------------------------------------------------
 // The segments as {t, color, img?, fit?, kb?, vid?, vfrom?, vto?, vend?, layout?, vol?, vx?, vy?, vw?}: the start
 // (bg0*) then the changes, by time.
-export const SEG_KEYS = ["img", "fit", "kb", "vid", "vfrom", "vto", "vend", "layout", "vol", "vx", "vy", "vw"];
+// lib / approved (version 13): the studio library id and the approval flag of a suggested clip (edit.js).
+export const SEG_KEYS = ["img", "fit", "kb", "vid", "vfrom", "vto", "vend", "layout", "vol", "vx", "vy", "vw", "lib", "approved"];
 export function segments(edit) {
   const start = { id: "bg0", t: 0, color: edit.bg0 || BG, fade: 0 };
   for (const k of SEG_KEYS) start[k] = edit["bg0" + k];
@@ -260,8 +262,9 @@ function drawImages(g, w, h, edit, t, bitmaps, layer, sel) {
 }
 
 // One frame: background (color, image or video), images behind, Eliran (gl = the WebGL canvas, any size, 9:16; the
-// bottom half in "split"), the corner video, images in front. opts.sel = the id of an image or background segment to
-// mark (editor preview only). videos = Map id -> VideoSource (version 8).
+// bottom half in "split"), the corner video, images in front, texts, subtitles. opts.sel = the id of an image or background
+// segment to mark (editor preview only); opts.pages = subs.js subPages(edit.subs), so they are not grouped every frame.
+// videos = Map id -> VideoSource (version 8).
 export function composite(g, w, h, edit, t, gl, bitmaps, opts = {}, videos = null) {
   const at = segAt(edit, t), q = smooth(at.p);
   drawBackground(g, w, h, at, t, bitmaps, videos);
@@ -274,6 +277,7 @@ export function composite(g, w, h, edit, t, gl, bitmaps, opts = {}, videos = nul
   if (layoutOf(at.cur) === "corner") drawCorner(g, w, h, at.cur, t, videos, q, opts.sel === at.cur.id);
   drawImages(g, w, h, edit, t, bitmaps, "front", opts.sel);
   drawTexts(g, w, h, edit, t, "front", opts.sel); // texts on top of everything
+  drawSubs(g, w, h, edit, t, opts.pages); // and the subtitles over them (version 13, subs.js; pages = subPages, cached)
 }
 
 // The corner video under the point (fx, fy frame fractions) at t, or null: the segment shown then.

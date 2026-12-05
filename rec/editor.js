@@ -1,20 +1,27 @@
-// The editor on a take (docs/phone_recording.md, "Editor"): Eliran on top, five strips below (מצלמה / אפקטים / רקע / תמונות /
-// טקסט, the last since version 10)
+// The editor on a take (docs/phone_recording.md, "Editor"): Eliran on top, seven strips below (מצלמה / אפקטים / רקע / תמונות /
+// טקסט since version 10, כתוביות / סמנים since version 13)
 // like CapCut (the layout the user picked, 25.11). Time runs right to left (Hebrew), the playhead stays in the middle
 // and the strips move under it: drag to scrub, tap a block to edit it below the strips, drag a selected block to move
 // it. The edit (edit.js) is saved with the take on every change; "רנדר" makes the video offline (render.js).
+// Since version 13 the timeline is the output: cut parts of the take (edit.cuts, "✂ חיתוך") are left out and the strips
+// close over them (a ✂ mark on the ruler, tap = put it back); every time shown is output time, the edit keeps take time
+// (O() / T() convert). Playback plays the output (the cut sound, cuts.js). Clips Claude suggested (approved: false)
+// show "⏳" until the user approves or rejects them; the render leaves them out.
 // Text in Hebrew; values from the take are set with textContent.
-import { readTake, PoseTrack } from "./take.js?v=12";
-import { FaceRig } from "./mapping.js?v=12";
-import { BG } from "./avatar.js?v=12";
-import { newEdit, checkEdit, newId, sceneAt, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS } from "./edit.js?v=12";
-import { renderTake, support, SIZES } from "./render.js?v=12";
-import { BodyRig } from "./body.js?v=12";
-import { processVoice, voiceKey } from "./voice.js?v=12";
+import { readTake, PoseTrack } from "./take.js?v=13";
+import { FaceRig } from "./mapping.js?v=13";
+import { BG } from "./avatar.js?v=13";
+import { newEdit, checkEdit, newId, sceneAt, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS, takeToOut, outToTake, outLength,
+         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval } from "./edit.js?v=13";
+import { cutBuffer, silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=13";
+import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=13";
+import { renderTake, support, SIZES } from "./render.js?v=13";
+import { BodyRig } from "./body.js?v=13";
+import { processVoice, voiceKey } from "./voice.js?v=13";
 import { composite, decode, mediaIds, hitImage, hitVideo, shownAt, segAt, videoNeeds, mixAudio, soundKey, layoutOf,
-         SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS } from "./layers.js?v=12";
-import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS } from "./text.js?v=12";
-import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=12";
+         SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS } from "./layers.js?v=13";
+import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS } from "./text.js?v=13";
+import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=13";
 
 const $ = (id) => document.getElementById(id);
 const fmtT = (ms) => {
@@ -22,8 +29,9 @@ const fmtT = (ms) => {
   return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`;
 };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const ROW = { camera: 0, effects: 1, bg: 2, media: 3, text: 4 };
-const RULER = 18, ROW_H = 34;
+const ROW = { camera: 0, effects: 1, bg: 2, media: 3, text: 4, subs: 5, markers: 6 };
+const RULER = 18, ROW_H = 28;
+const secs = (ms) => (ms / 1000).toFixed(1);
 const light = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); return r * 0.3 + g * 0.59 + b * 0.11 > 150; };
 
 // ctx: {stage, getAudio() -> AudioContext, putTake(rec), storeTake(rec), openResult(rec), say(text, bad),
@@ -37,6 +45,7 @@ export function createEditor(ctx) {
     root: $("editor"), title: $("ed-title"), play: $("ed-play"), time: $("ed-time"), undo: $("ed-undo"),
     zin: $("ed-zin"), zout: $("ed-zout"), set: $("ed-set"), tl: $("ed-tl"), content: $("ed-content"), add: $("ed-add"),
     addCam: $("ed-add-cam"), addFx: $("ed-add-fx"), addBg: $("ed-add-bg"), addImg: $("ed-add-img"), addText: $("ed-add-text"), pick: $("ed-pick"),
+    add2: $("ed-add2"), addCut: $("ed-add-cut"), addMark: $("ed-add-mark"), addSubs: $("ed-add-subs"), pending: $("ed-pending"),
     pickVid: $("ed-pick-vid"),
     comp: $("ed-comp"),
     sheet: $("ed-sheet"), shTitle: $("ed-sh-title"), shBody: $("ed-sh-body"), shHere: $("ed-sh-here"),
@@ -60,7 +69,8 @@ export function createEditor(ctx) {
     const body = new BodyRig(stage.vrm, stage, ctx.bodySettings);
     S = { rec, data, edit, pose: new PoseTrack(data, rig, body), dur: data.header.durationMs, tv: 0, k: 0.06,
           playing: false, sel: null, undo: [], buffer: null, raw: null, voiceKey: null, src: null, rendering: false,
-          bmp: new Map(), thumbs: new Map(), videos: new Map(), sounds: new Map(), mix: null, mixKey: null, notes: new Map() };
+          bmp: new Map(), thumbs: new Map(), videos: new Map(), sounds: new Map(), mix: null, mixKey: null, notes: new Map(),
+          outMix: null, outKey: null, pages: subPages(edit.subs), cutA: null, silLevel: "normal", subText: "" };
     await loadMedia(mediaIds(edit));
     await Promise.race([loadFonts(), new Promise((r) => setTimeout(r, 4000))]); // local files; a slow one draws later
     if (data.audio) {
@@ -120,10 +130,20 @@ export function createEditor(ctx) {
     if (!S) return;
     const sr = S.buffer?.sampleRate || ctx.getAudio()?.sampleRate || 48000;
     const key = soundKey(S.edit) + "|" + S.voiceKey + "|" + sr + "|" + [...S.sounds.keys()].join(",");
-    if (key === S.mixKey) return;
+    if (key === S.mixKey) { recut(); return; } // the mix is the same; the cuts may have changed
     S.mixKey = key;
     const sounds = new Map([...S.sounds].filter(([, b]) => b && b.sampleRate === sr));
     S.mix = mixAudio({ voice: S.buffer, voiceStart: S.data.header.audio?.startMs ?? 0, edit: S.edit, sounds, lengthMs: S.dur, sampleRate: sr });
+    S.outKey = null;
+    recut();
+  }
+  // The output's sound (version 13): the take-clock mix with the cuts taken out (cuts.js), made again when they change.
+  function recut() {
+    if (!S) return;
+    const key = JSON.stringify(S.edit.cuts.map((c) => [c.from, c.to]));
+    if (key === S.outKey) return;
+    S.outKey = key;
+    S.outMix = cutBuffer(S.mix, S.edit, S.dur);
     if (S.playing) { pause(); play(); }
   }
   let mixTimer = null;
@@ -136,6 +156,8 @@ export function createEditor(ctx) {
   function changed(snapshot) {
     if (snapshot) { S.undo.push(snapshot); if (S.undo.length > 50) S.undo.shift(); }
     S.edit.updated = Date.now();
+    if (isCut(S.edit, S.tv)) S.tv = Math.min(S.dur, T(O(S.tv))); // the playhead never rests inside a cut part
+    S.pages = subPages(S.edit.subs);
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flushSave, 400);
     showSaved("dirty");
@@ -171,21 +193,24 @@ export function createEditor(ctx) {
   };
 
   // ---- playback -----------------------------------------------------------------------------------------------
+  // Output time <-> take time (version 13: the cut parts are left out of the output, edit.js).
+  const O = (t) => takeToOut(S.edit, t), T = (o) => outToTake(S.edit, o);
+  const outDur = () => outLength(S.edit, S.dur);
   function play() {
     if (!S || S.playing) return;
-    if (S.tv >= S.dur - 10) seek(0);
+    if (O(S.tv) >= outDur() - 10) seek(0);
     S.playing = true;
     ui.play.textContent = "❚❚";
-    const ac = ctx.getAudio(), now = performance.now();
-    S.p0 = { perf: now, tv: S.tv };
-    if (S.mix && ac) { // the mix is on the take clock (layers.js mixAudio)
-      const when = ac.currentTime + 0.06, off = S.tv / 1000;
+    const ac = ctx.getAudio(), now = performance.now(), out = O(S.tv);
+    S.p0 = { perf: now, out };
+    if (S.outMix && ac) { // the output's sound (the mix on the take clock, the cuts taken out)
+      const when = ac.currentTime + 0.06;
       const src = ac.createBufferSource();
-      src.buffer = S.mix;
+      src.buffer = S.outMix;
       src.connect(ac.destination);
-      src.start(when, Math.min(off, S.mix.duration));
+      src.start(when, Math.min(out / 1000, S.outMix.duration));
       S.src = src;
-      S.p0 = { ac: when, tv: S.tv };
+      S.p0 = { ac: when, out };
     }
   }
   function pause() {
@@ -198,17 +223,22 @@ export function createEditor(ctx) {
   ui.play.onclick = () => (S?.playing ? pause() : play());
   function seek(t, jump = false) {
     S.tv = Math.min(S.dur, Math.max(0, t));
+    if (isCut(S.edit, S.tv)) S.tv = Math.min(S.dur, T(O(S.tv)));
     if (jump) stage.vrm.springBoneManager?.reset();
   }
+  const seekOut = (o, jump) => seek(T(Math.min(outDur(), Math.max(0, o))), jump);
 
   // Called from the page loop before each render while the editor is open.
   function tick() {
     if (!S || S.rendering) return;
-    if (S.playing) {
-      const ac = ctx.getAudio();
-      if (S.p0.ac != null && ac) S.tv = S.p0.tv + (ac.currentTime - (ac.outputLatency || 0) - S.p0.ac) * 1000;
-      else S.tv = S.p0.tv + (performance.now() - S.p0.perf);
-      if (S.tv >= S.dur) { S.tv = S.dur; pause(); }
+    if (S.playing) { // on the output clock: the cut parts are skipped
+      const ac = ctx.getAudio(), od = outDur();
+      let o = S.p0.ac != null && ac ? S.p0.out + (ac.currentTime - (ac.outputLatency || 0) - S.p0.ac) * 1000
+        : S.p0.out + (performance.now() - S.p0.perf);
+      if (o >= od) { o = od; pause(); }
+      const prevO = O(S.tv), t = Math.min(S.dur, T(o));
+      if (t - S.tv > o - prevO + 1) stage.vrm.springBoneManager?.reset(); // jumped over a cut: the hat starts at rest
+      S.tv = t;
     }
     S.pose.at(S.tv);
     applyScene(stage, sceneAt(S.edit, S.tv, stage));
@@ -220,32 +250,41 @@ export function createEditor(ctx) {
   // #ed-content is anchored with its right edge at the middle (the playhead) and moved right by tv*k: the item at t
   // sits t*k from the content's right edge, so the time under the playhead is always tv.
   function place() {
-    ui.content.style.transform = `translateX(${S.tv * S.k}px)`;
-    ui.time.textContent = `${fmtT(S.tv)} / ${fmtT(S.dur)}`;
+    const o = O(S.tv), k = S.k;
+    ui.content.style.transform = `translateX(${o * k}px)`;
+    ui.time.textContent = `${fmtT(o)} / ${fmtT(outDur())}`;
+    if (S.rangeEl && S.cutA != null) { // the part being marked for "🗑 מחק": from the start mark to the playhead
+      const a = O(S.cutA), lo = Math.min(a, o), hi = Math.max(a, o);
+      S.rangeEl.style.right = `${lo * k}px`; S.rangeEl.style.width = `${Math.max(2, (hi - lo) * k)}px`;
+    }
   }
   const isCustom = (k) => Math.abs((k.zoom ?? 1) - 1) > 0.01 || Math.abs(k.panX || 0) > 0.005 || Math.abs(k.panY || 0) > 0.005;
   const camName = (k) => (isCustom(k) ? "מותאם" : SHOTS[k.shot] || "מלא");
+  // Pending clips (approved: false) by media id: the slots that show them.
+  const pendingIds = () => new Set(pendingClips(S.edit).map((c) => (c.start ? S.edit.bg0vid || S.edit.bg0img : c.item.vid || c.item.img)).filter(Boolean));
   function draw() {
     if (!S) return;
-    const { k, dur, edit } = S, c = ui.content;
+    const { k, dur, edit } = S, c = ui.content, od = outDur(), pend = pendingIds();
     c.replaceChildren();
-    c.style.width = `${dur * k}px`;
-    // ruler
+    c.style.width = `${od * k}px`;
+    // ruler (output time)
     const ruler = el("div", "ed-ruler"); c.append(ruler);
     const step = k > 0.09 ? 500 : k > 0.03 ? 1000 : k > 0.012 ? 5000 : 10000;
-    for (let t = 0; t <= dur; t += step) {
+    for (let t = 0; t <= od; t += step) {
       const tick = el("span", (t / 1000) % 1 === 0 ? "" : "half", (t / 1000) % 1 === 0 ? fmtT(t).replace(/\.0$/, "") : "");
       tick.style.right = `${t * k}px`;
       ruler.append(tick);
     }
-    const rows = ["camera", "effects", "bg", "media", "text"].map((name) => {
+    const rows = Object.keys(ROW).map((name) => {
       const r = el("div", "ed-row"); r.style.top = `${RULER + ROW[name] * ROW_H}px`; c.append(r); return r;
     });
-    const item = (row, id, t, w, label, bg, fg) => {
-      const it = el("div", "it" + (S.sel === id ? " sel" : ""), label);
+    // a block from take time t to tEnd, placed on the output (a block inside a cut part shrinks to a stub at the cut)
+    const item = (row, id, t, tEnd, label, bg, fg, minW = 18) => {
+      const a = O(t), b = Math.max(a, O(tEnd));
+      const it = el("div", "it" + (S.sel === id ? " sel" : "") + (b - a < 1 && tEnd > t ? " gone" : ""), label);
       it.dataset.id = id;
-      it.style.right = `${t * k}px`;
-      it.style.width = `${Math.max(18, w)}px`;
+      it.style.right = `${a * k}px`;
+      it.style.width = `${Math.max(minW, (b - a) * k)}px`;
       it.style.background = bg;
       if (fg) it.style.color = fg;
       rows[row].append(it);
@@ -257,12 +296,13 @@ export function createEditor(ctx) {
       it.style.backgroundImage = `url(${u})`;
       it.classList.add("img");
     };
+    const pendMark = (it, mid) => { if (mid && pend.has(mid)) { it.classList.add("pending"); it.textContent = "⏳ " + it.textContent; } };
     // camera: the start view, then each key with its move
     const keys = [...edit.camera].sort((a, b) => a.t - b.t);
-    item(0, "cam0", 0, Math.min(keys[0]?.t ?? dur, 1500) * k, "פתיחה: " + camName(edit.cam0), "#8f63c2", "#fff");
-    for (const key of keys) item(0, key.id, key.t, (key.move || 0) * k, `${camName(key)}${key.move ? "" : " ✂"}`, "#C77DFF");
+    item(0, "cam0", 0, Math.min(keys[0]?.t ?? dur, 1500), "פתיחה: " + camName(edit.cam0), "#8f63c2", "#fff");
+    for (const key of keys) item(0, key.id, key.t, key.t + (key.move || 0), `${camName(key)}${key.move ? "" : " ✂"}`, "#C77DFF");
     // effects
-    for (const e of edit.effects) item(1, e.id, e.t, e.dur * k, EFFECTS[e.type]?.name + (e.dir && (e.type === "enter" || e.type === "exit") ? " " + DIRS[e.dir] : ""), "#FF8FCF");
+    for (const e of edit.effects) item(1, e.id, e.t, e.t + e.dur, EFFECTS[e.type]?.name + (e.dir && (e.type === "enter" || e.type === "exit") ? " " + DIRS[e.dir] : ""), "#FF8FCF");
     // background: segments to the next change
     const bgs = [...edit.bg].sort((a, b) => a.t - b.t);
     const segs = [{ id: "bg0", t: 0, color: edit.bg0, img: edit.bg0img, vid: edit.bg0vid, layout: edit.bg0layout, vto: edit.bg0vto }, ...bgs];
@@ -270,19 +310,39 @@ export function createEditor(ctx) {
       const end = segs[i + 1]?.t ?? dur;
       const name = b.vid ? (S.videos.get(b.vid) ? "🎬 " + LAYOUTS[layoutOf(b)] + (b.vto != null ? " ✂" : "") : "⚠ וידאו חסר") : b.img ? "🖼 תמונה"
         : COLORS.find((x) => x.color.toLowerCase() === b.color.toLowerCase())?.name || b.color;
-      withThumb(item(2, b.id, b.t, (end - b.t) * k, name, b.color, light(b.color) ? "#16101C" : "#FFF6EE"), b.vid || b.img);
+      const it = item(2, b.id, b.t, end, name, b.color, light(b.color) ? "#16101C" : "#FFF6EE");
+      withThumb(it, b.vid || b.img);
+      pendMark(it, b.vid || b.img);
     });
     // images
     for (const m of edit.media) {
-      const it = item(3, m.id, m.t, m.dur * k, m.layer === "back" ? "🖼 מאחור" : "🖼", "#3DD9C9", "#16101C");
+      const it = item(3, m.id, m.t, m.t + m.dur, m.layer === "back" ? "🖼 מאחור" : "🖼", "#3DD9C9", "#16101C");
       withThumb(it, m.img);
       if (!S.bmp.get(m.img)) it.textContent = "⚠ חסרה";
+      pendMark(it, m.img);
     }
     // texts: the first line, on the text's own color (the box color for box / highlight)
     for (const x of edit.texts) {
       const c = x.color || TEXT_STYLES[x.style]?.color || "#FFF6EE";
-      item(4, x.id, x.t, x.dur * k, "T " + (String(x.text || "").split("\n")[0] || "…"), c, light(c) ? "#16101C" : "#FFF6EE");
+      item(4, x.id, x.t, x.t + x.dur, "T " + (String(x.text || "").split("\n")[0] || "…"), c, light(c) ? "#16101C" : "#FFF6EE");
     }
+    // subtitles (version 13): one block per page of words
+    for (const pg of S.pages) item(5, "sub:" + pg.i, pg.from, pg.show, pg.words.map((w) => w.w).join(" "), "#FFF6EE", "#16101C");
+    // markers (version 13): a point with its note
+    for (const m of edit.markers) item(6, m.id, m.t, m.t, "📍 " + (String(m.note || "").split("\n")[0] || "…"), "#FFD23F", "#16101C", 64);
+    // the cuts: a ✂ on the ruler where the output jumps over a cut part (tap = its panel, "↺ החזר")
+    for (const cut of edit.cuts) {
+      if (cut.from >= dur) continue;
+      const m = el("div", "it cutmark" + (S.sel === cut.id ? " sel" : ""), "✂");
+      m.dataset.id = cut.id;
+      m.style.right = `${O(cut.from) * k - 11}px`;
+      c.append(m);
+    }
+    S.rangeEl = null;
+    if (S.cutA != null) { S.rangeEl = el("div", "ed-range"); c.append(S.rangeEl); }
+    // "⏳ N קליפים ממתינים לאישור": tap = the first one
+    ui.pending.hidden = !pend.size;
+    ui.pending.textContent = `⏳ ${pend.size === 1 ? "קליפ אחד ממתין" : `${pend.size} קליפים ממתינים`} לאישור שלך · לחיצה = לבדוק`;
     place();
     ui.undo.disabled = !S.undo.length;
   }
@@ -294,8 +354,8 @@ export function createEditor(ctx) {
   ui.tl.addEventListener("pointerdown", (e) => {
     if (!S || S.rendering) return;
     const id = e.target.closest?.(".it")?.dataset.id ?? null;
-    const moving = id && id === S.sel && id !== "cam0" && id !== "bg0" ? find(id) : null;
-    drag = { x0: e.clientX, tv0: S.tv, id, moving, t0: moving?.t, moved: false, before: moving ? snap() : null };
+    const moving = id && id === S.sel && movable(id) ? find(id) : null;
+    drag = { x0: e.clientX, o0: O(S.tv), id, moving, ot0: moving ? O(moving.t) : 0, moved: false, before: moving ? snap() : null };
     ui.tl.setPointerCapture(e.pointerId);
     if (S.playing && !moving) pause();
   });
@@ -304,10 +364,10 @@ export function createEditor(ctx) {
     const dx = e.clientX - drag.x0;
     if (!drag.moved && Math.abs(dx) < 6) return;
     drag.moved = true;
-    if (drag.moving) {
-      drag.moving.t = Math.round(Math.min(S.dur, Math.max(0, drag.t0 - dx / S.k)));
+    if (drag.moving) { // moved on the output: lands on the take time there (never inside a cut part)
+      drag.moving.t = Math.round(T(Math.min(outDur(), Math.max(0, drag.ot0 - dx / S.k))));
       draw();
-    } else seek(drag.tv0 + dx / S.k);
+    } else seekOut(drag.o0 + dx / S.k);
   });
   const up = () => {
     if (!drag) return;
@@ -331,19 +391,32 @@ export function createEditor(ctx) {
         return true;
       },
     });
+    if (id === "cuts" || id === "subs") return {}; // the "✂ חיתוך" / "💬 כתוביות" panels (no item)
+    if (String(id).startsWith("sub:")) return S.pages[Number(id.slice(4))] || null; // a page of subtitles
     return e.camera.find((x) => x.id === id) || e.effects.find((x) => x.id === id) || e.bg.find((x) => x.id === id)
-      || e.media.find((x) => x.id === id) || e.texts.find((x) => x.id === id) || null;
+      || e.media.find((x) => x.id === id) || e.texts.find((x) => x.id === id) || e.cuts.find((x) => x.id === id)
+      || e.markers.find((x) => x.id === id) || null;
   }
-  const kindOf = (id) => (id === "cam0" || S.edit.camera.some((x) => x.id === id) ? "camera"
+  const movable = (id) => id !== "cam0" && id !== "bg0" && kindOf(id) !== "cut" && kindOf(id) !== "cuts" && kindOf(id) !== "subs" && kindOf(id) !== "page";
+  const kindOf = (id) => (id === "cuts" || id === "subs" ? id : String(id).startsWith("sub:") ? "page"
+    : id === "cam0" || S.edit.camera.some((x) => x.id === id) ? "camera"
     : S.edit.effects.some((x) => x.id === id) ? "effects" : S.edit.media.some((x) => x.id === id) ? "media"
-    : S.edit.texts.some((x) => x.id === id) ? "text" : "bg");
+    : S.edit.texts.some((x) => x.id === id) ? "text" : S.edit.cuts.some((x) => x.id === id) ? "cut"
+    : S.edit.markers.some((x) => x.id === id) ? "marker" : "bg");
   const onTop = (id) => !!id && (S.edit.media.some((x) => x.id === id) || S.edit.texts.some((x) => x.id === id));
   function select(id) {
     if (S) S.sel = id;
     const m = id && (S?.edit.media.find((x) => x.id === id) || S?.edit.texts.find((x) => x.id === id));
     if (m && !S.playing && (S.tv < shownAt(m) || S.tv > m.t + m.dur - 260)) seek(Math.min(shownAt(m), m.t + m.dur), true);
+    if (id && S && !S.playing) { // a marker / a subtitle page / a cut: the playhead goes there
+      const k = kindOf(id), it = find(id);
+      if (k === "marker") seek(it.t, true);
+      else if (k === "page" && it && (S.tv < it.from || S.tv >= it.show)) seek(it.from + 1, true);
+      else if (k === "cut") seek(it.to, true);
+    }
+    if (S && id !== "cuts") S.cutA = null;
     ui.sheet.hidden = !id;
-    ui.add.hidden = !!id;
+    ui.add.hidden = ui.add2.hidden = !!id;
     if (id) sheet();
     draw();
   }
@@ -351,12 +424,19 @@ export function createEditor(ctx) {
   ui.shDel.onclick = () => {
     const id = S.sel; if (!id || id === "cam0" || id === "bg0") return;
     const before = snap();
-    for (const list of [S.edit.camera, S.edit.effects, S.edit.bg, S.edit.media, S.edit.texts]) { const i = list.findIndex((x) => x.id === id); if (i >= 0) list.splice(i, 1); }
+    if (kindOf(id) === "page") { // the page's words go
+      const refs = new Set(find(id)?.words.map((w) => w.ref));
+      S.edit.subs.words = S.edit.subs.words.filter((w) => !refs.has(w));
+      if (!S.edit.subs.words.length) S.edit.subs = null;
+    }
+    for (const list of [S.edit.camera, S.edit.effects, S.edit.bg, S.edit.media, S.edit.texts, S.edit.markers]) { const i = list.findIndex((x) => x.id === id); if (i >= 0) list.splice(i, 1); }
     S.sel = null; changed(before); select(null);
   };
   ui.shHere.onclick = () => {
     const it = find(S.sel); if (!it || S.sel === "cam0" || S.sel === "bg0") return;
-    const before = snap(); it.t = Math.round(S.tv); changed(before); sheet();
+    const before = snap();
+    if (kindOf(S.sel) === "page") shiftPage(it, Math.round(S.tv) - it.from); else it.t = Math.round(S.tv);
+    changed(before); sheet();
   };
 
   ui.addCam.onclick = () => {
@@ -387,7 +467,8 @@ export function createEditor(ctx) {
   // A new background change at t that goes on with segment seg's video from where it is (same trim end, sound, window).
   function goOn(seg, t) {
     const b = { id: newId(), t, color: seg.color, fade: 0, vid: seg.vid, vfrom: Math.round(videoTime(seg, t)), vto: seg.vto,
-                vend: seg.vend, layout: layoutOf(seg), fit: seg.fit, vol: seg.vol ?? VOL, vx: seg.vx, vy: seg.vy, vw: seg.vw };
+                vend: seg.vend, layout: layoutOf(seg), fit: seg.fit, vol: seg.vol ?? VOL, vx: seg.vx, vy: seg.vy, vw: seg.vw,
+                lib: seg.lib, approved: seg.approved }; // the same clip goes on (a suggested one stays pending)
     for (const k of Object.keys(b)) if (b[k] === undefined) delete b[k];
     return b;
   }
@@ -426,8 +507,15 @@ export function createEditor(ctx) {
     if (!it) { select(null); return; }
     const kind = kindOf(id), body = ui.shBody, fixed = id === "cam0" || id === "bg0";
     body.replaceChildren();
-    ui.shDel.hidden = ui.shHere.hidden = fixed;
-    const at = fixed ? "בפתיחה" : fmtT(it.t);
+    ui.shDel.hidden = ui.shHere.hidden = fixed || kind === "cut" || kind === "cuts" || kind === "subs";
+    const at = fixed ? "בפתיחה" : fmtT(O(it.t ?? it.from ?? 0)); // output time
+    if (kind === "cuts") { ui.shTitle.textContent = "✂ חיתוך ההקלטה"; cutsPanel(body); return; }
+    if (kind === "cut") { ui.shTitle.textContent = `✂ קטע שנמחק · ${at}`; cutPanel(it, body); return; }
+    if (kind === "marker") { ui.shTitle.textContent = `📍 סמן · ${at}`; markerPanel(it, body); return; }
+    if (kind === "subs") { ui.shTitle.textContent = "💬 כתוביות"; subsPanel(body); return; }
+    if (kind === "page") { ui.shTitle.textContent = `💬 כתוביות · ${at}`; pagePanel(it, body); return; }
+    if (kind === "media" && it.approved === false) body.append(...pendingField(it.img));
+    if (kind === "bg" && it.approved === false) body.append(...pendingField(it.vid || it.img));
     if (kind === "camera") {
       ui.shTitle.textContent = `מצלמה · ${at}`;
       body.append(
@@ -493,6 +581,253 @@ export function createEditor(ctx) {
       body.append(wrap);
       if (!fixed) body.append(chips("מעבר", [[0, "חיתוך"], [300, "0.3 ש׳"], [1000, "1 ש׳"]], it.fade, (v) => { it.fade = v; }));
     }
+  }
+
+  // ---- cuts, markers, subtitles, suggested clips (version 13) -----------------------------------------------------
+  // A row of plain buttons (not edit fields): [[text, onclick, cls?, pressed?], …]; falsy entries are skipped.
+  function buttons(label, list) {
+    const wrap = el("div", "ed-field"), row = el("div", "chips");
+    if (label) wrap.append(el("span", "ed-lbl2", label));
+    wrap.append(row);
+    for (const x of list.filter(Boolean)) {
+      const b = el("button", x[2] || "", x[0]);
+      b.onclick = x[1];
+      if (x[3] !== undefined) b.setAttribute("aria-pressed", String(!!x[3]));
+      row.append(b);
+    }
+    return wrap;
+  }
+  function swatches(label, colors, current, set) {
+    const wrap = el("div", "ed-field"), row = el("div", "ed-swatches");
+    wrap.append(el("span", "ed-lbl2", label), row);
+    for (const c of colors) {
+      const b = el("button", "sw");
+      b.style.background = c; b.ariaLabel = c;
+      b.setAttribute("aria-pressed", String(c.toLowerCase() === String(current).toLowerCase()));
+      b.onclick = () => { const before = snap(); set(c); changed(before); sheet(); };
+      row.append(b);
+    }
+    return wrap;
+  }
+  const flash = (text, bad = false) => { ctx.say(text, bad); setTimeout(() => ctx.say(""), 5000); };
+  const voiceStart = () => S.data.header.audio?.startMs ?? 0;
+
+  // Leaves take range [a, b) out of the output (the cuts kept as one tidy list, edit.js mergeCuts).
+  function addCut(a, b) {
+    const from = Math.round(Math.max(0, Math.min(a, b))), to = Math.round(Math.min(S.dur, Math.max(a, b)));
+    if (to - from < 100) { flash("הקטע קצר מדי. להזיז את הציר רחוק יותר מהסימן.", true); return; }
+    const cuts = mergeCuts([...S.edit.cuts, { id: newId(), from, to }]);
+    if (outLength({ cuts }, S.dur) < 500) { flash("אי אפשר למחוק את כל ההקלטה.", true); return; }
+    const before = snap();
+    S.edit.cuts = cuts; S.cutA = null;
+    changed(before); sheet();
+    flash(`✂ נמחק קטע של ${secs(to - from)} ש׳. הסרטון עכשיו ${fmtT(outDur())}.`);
+  }
+  // "🔇 הסר שתיקות": the pauses in the voice become cuts (auto: true; the earlier silence cuts are replaced).
+  function removeSilences() {
+    pause();
+    const found = silenceCuts(S.buffer, voiceStart(), S.silLevel).filter((c) => c.from < S.dur)
+      .map((c) => ({ ...c, id: newId(), to: Math.min(c.to, S.dur) }));
+    if (!found.length) { flash("לא מצאתי שתיקות ארוכות. אפשר לנסות \"הדוק\"."); return; }
+    const cuts = mergeCuts([...S.edit.cuts.filter((c) => !c.auto), ...found]);
+    if (outLength({ cuts }, S.dur) < 500) { flash("כל ההקלטה נשמעת שקטה, אז לא חתכתי.", true); return; }
+    const before = snap();
+    S.edit.cuts = cuts;
+    changed(before); sheet();
+    const ms = found.reduce((a, c) => a + c.to - c.from, 0);
+    flash(`🔇 הוסרו ${found.length} שתיקות (${secs(ms)} ש׳). הסרטון עכשיו ${fmtT(outDur())}.`);
+  }
+  function cutsPanel(body) {
+    const n = S.edit.cuts.length, auto = S.edit.cuts.some((c) => c.auto);
+    body.append(el("p", "ed-tip", `ההקלטה ${fmtT(S.dur)} · הסרטון ${fmtT(outDur())}` + (n ? ` · ${n} קטעים נמחקו (✂ על הציר: לחיצה מראה ומחזירה)` : "")));
+    body.append(buttons("קטע", [
+      [S.cutA == null ? "⟦ התחלה כאן" : "⟦ התחלה מחדש", () => { pause(); S.cutA = Math.round(S.tv); draw(); sheet(); }],
+      S.cutA != null && [`🗑 מחק מ-${fmtT(O(S.cutA))} עד כאן`, () => { pause(); addCut(S.cutA, S.tv); }, "danger"],
+      S.cutA != null && ["✕", () => { S.cutA = null; draw(); sheet(); }],
+    ]));
+    body.append(el("p", "ed-tip", S.cutA == null ? "מסמנים התחלה, גוררים את הציר לסוף הקטע, ולוחצים מחק."
+      : "עכשיו לגרור את הציר לסוף הקטע (הוא מסומן באדום), ואז 🗑 מחק."));
+    body.append(buttons("בנקודה", [
+      ["✂ מחק מההתחלה עד כאן", () => { pause(); addCut(0, S.tv); }],
+      ["✂ מחק מכאן עד הסוף", () => { pause(); addCut(S.tv, S.dur); }],
+    ]));
+    if (S.buffer) {
+      body.append(buttons("שתיקות", Object.entries(SILENCE).map(([k, v]) => [v.name, () => { S.silLevel = k; sheet(); }, "", S.silLevel === k])));
+      body.append(buttons("", [
+        ["🔇 הסר שתיקות", removeSilences, "main"],
+        auto && ["↺ החזר שתיקות", () => { const b = snap(); S.edit.cuts = S.edit.cuts.filter((c) => !c.auto); changed(b); sheet(); }],
+      ]));
+    } else body.append(el("p", "ed-tip", "אין קול בהקלטה הזאת, אז אין שתיקות להסיר."));
+    if (n) body.append(buttons("", [["↺ החזר את כל מה שנמחק", () => { const b = snap(); S.edit.cuts = []; changed(b); sheet(); }]]));
+  }
+  function cutPanel(it, body) {
+    body.append(el("p", "ed-tip", `בהקלטה ${fmtT(it.from)}–${fmtT(it.to)}, ${secs(it.to - it.from)} ש׳${it.auto ? " (שתיקה)" : ""}. הקטע הזה לא נכנס לסרטון.`));
+    const nudge = (key, d) => () => {
+      const before = snap(), id = it.id;
+      it[key] = Math.round(Math.min(S.dur, Math.max(0, it[key] + d)));
+      delete it.auto;
+      S.edit.cuts = mergeCuts(S.edit.cuts.filter((c) => c.to - c.from >= 50));
+      changed(before);
+      if (!S.edit.cuts.some((c) => c.id === id)) { select(null); return; }
+      seek(S.edit.cuts.find((c) => c.id === id).to, true);
+      sheet();
+    };
+    body.append(
+      buttons("התחלה", [["מוקדם יותר 0.1", nudge("from", -100)], ["מאוחר יותר 0.1", nudge("from", 100)]]),
+      buttons("סוף", [["מוקדם יותר 0.1", nudge("to", -100)], ["מאוחר יותר 0.1", nudge("to", 100)]]),
+      buttons("", [["↺ החזר את הקטע", () => { const b = snap(); S.edit.cuts = S.edit.cuts.filter((c) => c.id !== it.id); changed(b); select(null); }, "main"]]),
+    );
+  }
+
+  // Markers: the user's points for Claude (a note, maybe a link); not in the video, sent with the take (studio.js).
+  ui.addMark.onclick = () => {
+    if (!S || S.rendering) return;
+    pause();
+    const before = snap(), m = { id: newId(), t: Math.round(S.tv), note: "" };
+    S.edit.markers.push(m); changed(before); select(m.id);
+    ui.shBody.querySelector("textarea")?.focus();
+  };
+  ui.addCut.onclick = () => { if (S && !S.rendering) { pause(); select("cuts"); } };
+  ui.addSubs.onclick = () => { if (S && !S.rendering) { pause(); select("subs"); } };
+  function markerPanel(it, body) {
+    const wrap = el("div", "ed-field"), ta = el("textarea", "ed-text");
+    ta.dir = "auto"; ta.rows = 2; ta.value = it.note || ""; ta.placeholder = "מה לשים כאן? (למשל: כאן הטריילר)";
+    let before = null;
+    ta.onfocus = () => { before = snap(); pause(); };
+    ta.oninput = () => { if (!before) before = snap(); it.note = ta.value; S.edit.updated = Date.now(); showSaved("dirty"); draw(); };
+    ta.onblur = () => { if (before && before !== snap()) changed(before); before = null; };
+    wrap.append(el("span", "ed-lbl2", "הערה"), ta);
+    const lw = el("div", "ed-field"), inp = el("input", "ed-text");
+    Object.assign(inp, { type: "url", value: it.link || "", placeholder: "קישור (לא חובה)", dir: "ltr" });
+    let lb = null;
+    inp.onfocus = () => { lb = snap(); pause(); };
+    inp.onchange = () => {
+      const v = inp.value.trim();
+      if (v) it.link = v; else delete it.link;
+      if (lb && lb !== snap()) changed(lb);
+      lb = snap();
+    };
+    lw.append(el("span", "ed-lbl2", "קישור"), inp);
+    body.append(wrap, lw, el("p", "ed-tip", "סמנים לא נכנסים לסרטון. הם נשלחים לסטודיו עם ההקלטה (📤 לסטודיו), כדי ש-Claude יידע מה לשים ואיפה."));
+  }
+
+  // Subtitles: from the transcript (the PC's Whisper, studio.js puts it on the take), or typed and spread over the speech.
+  function spread() {
+    const text = S.subText.trim();
+    if (!text) { flash("קודם להקליד את הטקסט.", true); return; }
+    let speech = [{ from: 0, to: S.dur }];
+    if (S.buffer) {
+      const vs = voiceStart();
+      speech = speechRanges(findSilences(S.buffer.getChannelData(0), S.buffer.sampleRate, SILENCE.tight), S.buffer.duration * 1000)
+        .map((r) => ({ from: r.from + vs, to: Math.min(S.dur, r.to + vs) })).filter((r) => r.to > r.from);
+    }
+    const kept = keptRanges(S.edit, S.dur), ranges = []; // only what the video keeps
+    for (const r of speech) for (const k of kept) { const a = Math.max(r.from, k.from), b = Math.min(r.to, k.to); if (b > a) ranges.push({ from: a, to: b }); }
+    const words = spreadWords(text, ranges.length ? ranges : kept);
+    if (S.edit.subs?.words?.length && !confirm("להחליף את הכתוביות הנוכחיות בטקסט שהוקלד?")) return;
+    const before = snap();
+    S.edit.subs = { words, style: S.edit.subs?.style || {} };
+    changed(before); sheet();
+    flash(`💬 ${words.length} מילים חולקו על הדיבור. אפשר לתקן כל עמוד ברצועת הכתוביות.`);
+  }
+  function subsPanel(body) {
+    const subs = S.edit.subs, tx = S.rec.transcript;
+    if (tx?.words?.length) {
+      body.append(buttons("מהתמלול", [[`📝 ${subs?.words?.length ? "החלף ב" : "הכנס "}כתוביות מהתמלול (${tx.words.length} מילים)`, () => {
+        if (subs?.words?.length && !confirm("להחליף את הכתוביות הנוכחיות במילים מהתמלול?")) return;
+        const before = snap();
+        S.edit.subs = { words: tx.words.map((w) => ({ w: String(w.w).trim(), t: Math.round(w.t), d: Math.round(w.d) })).filter((w) => w.w), style: subs?.style || {} };
+        changed(before); sheet();
+        flash("💬 הכתוביות נכנסו. לחיצה על עמוד ברצועה = לתקן מילים.");
+      }, "main"]]));
+    } else {
+      body.append(el("p", "ed-tip", "כתוביות מדויקות מגיעות מהתמלול במחשב: שולחים את ההקלטה לסטודיו (🎞 הקלטות ← 📤 לסטודיו), והמחשב מחזיר לכאן את המילים עם הזמנים. בינתיים אפשר להקליד:"));
+    }
+    const wrap = el("div", "ed-field"), ta = el("textarea", "ed-text");
+    ta.dir = "auto"; ta.rows = 2; ta.value = S.subText; ta.placeholder = "מה נאמר בהקלטה";
+    ta.onfocus = () => pause();
+    ta.oninput = () => { S.subText = ta.value; };
+    wrap.append(el("span", "ed-lbl2", "להקליד"), ta);
+    body.append(wrap, buttons("", [["✎ פזר על הדיבור", spread]]));
+    if (!subs?.words?.length) return;
+    const st = subStyle(subs), set = (k, v) => { S.edit.subs.style = { ...(S.edit.subs.style || {}), [k]: v }; };
+    const fw = el("div", "ed-field"), fr = el("div", "chips");
+    fw.append(el("span", "ed-lbl2", "גופן"), fr);
+    for (const [k, f] of Object.entries(FONTS)) {
+      const b = el("button", "", f.name);
+      b.style.fontFamily = `"${f.family}", system-ui`; b.style.fontWeight = f.weight;
+      b.setAttribute("aria-pressed", String(st.font === k));
+      b.onclick = () => { const bf = snap(); set("font", k); changed(bf); sheet(); };
+      fr.append(b);
+    }
+    const spot = Object.keys(SUB_SPOTS).find((k) => Math.abs(SUB_SPOTS[k].y - st.y) < 0.01) ?? null;
+    body.append(
+      fw,
+      swatches("צבע", SUB_COLORS, st.color, (c) => set("color", c)),
+      swatches("המילה שנאמרת", SUB_COLORS, st.hot, (c) => set("hot", c)),
+      slider("גודל", 0.04, 0.13, 0.005, st.size, (v) => set("size", v), ["קטן", "גדול"]),
+      chips("מיקום", Object.entries(SUB_SPOTS).map(([k, v]) => [k, v.name]), spot, (v) => set("y", SUB_SPOTS[v].y)),
+      chips("מילים בשורה", [[2, "2"], [3, "3"], [4, "4"], [6, "6"]], st.words, (v) => set("words", v)),
+      buttons("", [["🗑 מחק את כל הכתוביות", () => { const b = snap(); S.edit.subs = null; changed(b); sheet(); }, "danger"]]),
+    );
+  }
+  function shiftPage(pg, d) { for (const x of pg.words) x.ref.t = Math.max(0, Math.round(x.ref.t + d)); }
+  function pagePanel(pg, body) {
+    const wrap = el("div", "ed-words");
+    let before = null;
+    for (const x of pg.words) {
+      const inp = el("input", "ed-word");
+      inp.value = x.ref.w; inp.dir = "auto"; inp.size = Math.max(2, x.ref.w.length + 1);
+      inp.onfocus = () => { before = snap(); pause(); seek(x.ref.t + 1); };
+      inp.oninput = () => { x.ref.w = inp.value; inp.size = Math.max(2, inp.value.length + 1); S.edit.updated = Date.now(); showSaved("dirty"); };
+      inp.onblur = () => {
+        const gone = !inp.value.trim();
+        if (gone) { S.edit.subs.words = S.edit.subs.words.filter((w) => w !== x.ref); if (!S.edit.subs.words.length) S.edit.subs = null; }
+        else x.ref.w = inp.value.trim();
+        if (before && before !== snap()) changed(before);
+        before = null;
+        if (gone) { if (S.sel && !find(S.sel)) select(null); else sheet(); }
+      };
+      wrap.append(inp);
+    }
+    const nudge = (d) => () => { const b = snap(); shiftPage(pg, d); changed(b); seek(pg.words[0].ref.t + 1, true); sheet(); };
+    body.append(
+      wrap,
+      el("p", "ed-tip", "לתקן מילה: ללחוץ עליה ולכתוב. מילה ריקה נמחקת. ⇥ לסמן = העמוד מתחיל בנקודת הסמן."),
+      buttons("זמן", [["מוקדם יותר 0.1", nudge(-100)], ["מאוחר יותר 0.1", nudge(100)]]),
+      buttons("", [["🎨 עיצוב הכתוביות", () => select("subs")]]),
+    );
+  }
+
+  // Clips Claude suggested (approved: false): shown with ⏳, left out of the render until the user decides.
+  const slotMid = (c) => (c.start ? S.edit.bg0vid || S.edit.bg0img : c.item.vid || c.item.img);
+  function pendingField(mid) {
+    const c = pendingClips(S.edit).find((x) => slotMid(x) === mid), src = c?.lib && S.edit.sources.find((x) => x.lib === c.lib);
+    const name = src ? [src.title, src.credit || src.channel].filter(Boolean).join(" · ") : c?.lib || "קליפ";
+    const decide = (ok) => () => {
+      const before = snap();
+      if (!setClipApproval(S.edit, mid, ok)) return;
+      changed(before);
+      if (S.sel && !find(S.sel)) select(null); else sheet();
+      flash(ok ? "✓ הקליפ אושר ונכנס לסרטון." : "✕ הקליפ הוצא מהעריכה.");
+    };
+    return [el("p", "ed-pend", `⏳ קליפ ש-Claude הציע: ${name}. הוא לא ייכנס לסרטון בלי אישור.`),
+            buttons("", [["✓ אשר", decide(true), "main"], ["✕ דחה", decide(false), "danger"]])];
+  }
+  ui.pending.onclick = () => {
+    if (!S || S.rendering) return;
+    const c = pendingClips(S.edit)[0];
+    if (!c) return;
+    pause();
+    if (c.start) seek(0, true);
+    else if (S.edit.bg.includes(c.item)) seek(c.item.t + 1, true); // a pop-up image: select() shows it
+    select(c.start ? "bg0" : c.item.id);
+  };
+  // the pending clip on screen now (the preview shows a badge on it)
+  function pendingShown() {
+    const { cur } = segAt(S.edit, S.tv);
+    if (cur.approved === false && (cur.vid || cur.img)) return true;
+    return S.edit.media.some((m) => m.approved === false && S.tv >= m.t && S.tv <= m.t + m.dur);
   }
 
   // ---- images (layers.js) ------------------------------------------------------------------------------------------
@@ -642,7 +977,7 @@ export function createEditor(ctx) {
     row.append(b);
     if (it.vid) {
       const x = el("button", "", "✕ בלי וידאו");
-      x.onclick = () => { const before = snap(); for (const k of ["vid", "vfrom", "vto", "vend", "layout", "vol", "vx", "vy", "vw", "fit"]) it[k] = undefined; changed(before); sheet(); };
+      x.onclick = () => { const before = snap(); for (const k of ["vid", "vfrom", "vto", "vend", "layout", "vol", "vx", "vy", "vw", "fit", "lib", "approved"]) it[k] = undefined; changed(before); sheet(); };
       row.append(x);
     }
     return wrap;
@@ -790,7 +1125,16 @@ export function createEditor(ctx) {
     if (!S || S.rendering) return;
     g2 ??= ui.comp.getContext("2d", { alpha: false });
     const sel = S.sel && (onTop(S.sel) || kindOf(S.sel) === "bg") ? S.sel : null;
-    composite(g2, ui.comp.width, ui.comp.height, S.edit, S.tv, stage.renderer.domElement, S.bmp, { sel }, S.videos);
+    composite(g2, ui.comp.width, ui.comp.height, S.edit, S.tv, stage.renderer.domElement, S.bmp, { sel, pages: S.pages }, S.videos);
+    if (pendingShown()) { // a suggested clip is on screen: it is not in the video until approved
+      const w = ui.comp.width;
+      g2.save();
+      g2.font = `700 ${Math.round(w * 0.042)}px system-ui, sans-serif`; g2.direction = "rtl"; g2.textBaseline = "middle";
+      const text = "⏳ ממתין לאישור", tw = g2.measureText(text).width, pad = w * 0.02, bh = w * 0.07;
+      g2.fillStyle = "rgba(22,16,28,.85)"; g2.beginPath(); g2.roundRect(w - tw - 3 * pad, pad, tw + 2 * pad, bh, bh / 2); g2.fill();
+      g2.fillStyle = "#FFD23F"; g2.textAlign = "right"; g2.fillText(text, w - 2 * pad, pad + bh / 2);
+      g2.restore();
+    }
   }
   // On the preview: tap an image to select it, drag it to move, pinch to resize (the selected image). The gestures
   // are on the whole stage area, so a pinch works when a finger lands beside the (small) preview.
@@ -875,7 +1219,10 @@ export function createEditor(ctx) {
       return;
     }
     ui.rGo.disabled = false;
-    ui.rNote.textContent = (S.buffer ? "" : "אין קול בהקלטה הזאת. ") +
+    const np = pendingIds().size;
+    ui.rNote.textContent = (np ? `⏳ ${np === 1 ? "קליפ אחד עוד ממתין" : `${np} קליפים עוד ממתינים`} לאישור ולא ${np === 1 ? "ייכנס" : "ייכנסו"} לסרטון. ` : "") +
+      (S.edit.cuts.length ? `הסרטון ${fmtT(outDur())} אחרי החיתוך. ` : "") +
+      (S.buffer ? "" : "אין קול בהקלטה הזאת. ") +
       (S.buffer && can.audio !== "aac" ? (can.audio ? "הקול יישמר ב-Opus (אין כאן קידוד AAC). " : "אין כאן קידוד קול: הווידאו ייצא בלי קול. ") : "") +
       "הרנדר עובר פריים אחרי פריים, ולכן יוצא חלק גם בטלפון איטי. צריך להשאיר את הדף פתוח עד הסוף.";
   };
