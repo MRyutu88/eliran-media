@@ -3,20 +3,21 @@
 // (play, share, save, delete) -> "נגן מחדש" drives Eliran from the file, and can record that to a new video ->
 // "ערוך" opens the timeline editor on the take (editor.js), which renders the edit offline to an MP4 (render.js).
 // Text in Hebrew; values from files are set with textContent.
-import { createStage } from "./avatar.js?v=16";
-import { createTracker } from "./tracking.js?v=16";
-import { FaceRig } from "./mapping.js?v=16";
-import { startRecording, pickType, frameDrawn } from "./recorder.js?v=16";
-import { TakeWriter, readTake, createReplay, EXT } from "./take.js?v=16";
-import { createEditor } from "./editor.js?v=16";
-import { mediaIds } from "./layers.js?v=16";
-import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=16";
-import { createStudio } from "./studio.js?v=16";
-import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=16";
+import { createStage } from "./avatar.js?v=17";
+import { createTracker } from "./tracking.js?v=17";
+import { FaceRig } from "./mapping.js?v=17";
+import { startRecording, pickType, frameDrawn } from "./recorder.js?v=17";
+import { TakeWriter, readTake, createReplay, EXT } from "./take.js?v=17";
+import { createEditor } from "./editor.js?v=17";
+import { mediaIds } from "./layers.js?v=17";
+import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=17";
+import { createStudio } from "./studio.js?v=17";
+import { createTicket } from "./ticket.js?v=17";
+import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=17";
 
 // Must match <meta name="rec-version"> in index.html. A different value = the phone mixed cached files from two
 // versions: reload once with a fresh URL (index.html then comes fresh and asks for matching files).
-const REC_VERSION = "16";
+const REC_VERSION = "17";
 if (document.querySelector('meta[name="rec-version"]')?.content !== REC_VERSION) {
   const key = "rec-reload-" + REC_VERSION;
   if (!sessionStorage.getItem(key)) {
@@ -324,6 +325,7 @@ ui.record.onclick = async () => {
     const rec = {
       id: String(at), name: `הקלטה ${n}`, base, at, ms: out.ms, kind: "live",
       video: out.video.blob, videoType: out.video.type, perf, dets: writer.frames.length, audio: !!out.audio,
+      ...ticket.stamp(),
     };
     await storeTake(rec);
     say("");
@@ -870,6 +872,8 @@ ui.setReset.onclick = () => {
 
 // ---- the studio ("🎬 סטודיו", studio.js): send takes, ask the PC for clips, get clips and projects back ----------------
 const studio = createStudio({ idb, allTakes, putTake, putMedia, getMedia, openEditor: (t) => openEditor(t), openSettings, download, say, setTranscript });
+// A video ticket of the Newsroom (ticket.js, version 17): the prompter, and #op / #send / #project / #get
+const ticket = createTicket({ allTakes, studio, openEditor: (t) => openEditor(t), say, recording: () => !!liveRec, busy: () => !!liveRec || editor.rendering });
 // The PC's transcript of a sent take (studio.js, version 13): kept on the take as `transcript` {words [{w, t, d}] on the
 // take clock, lang, model, at}; the editor's "💬 כתוביות" offers it. -> true when stored.
 async function setTranscript(takeId, tx) {
@@ -972,4 +976,6 @@ window.__recBooted = true; // index.html boot guard
   countDrafts();
   if (saved?.blob) await loadModel(saved.blob, saved.name);
   else { say("בפעם הראשונה: בוחרים את קובץ ה-VRM של אלירן. הוא נשאר רק בטלפון ולא עולה לשום מקום."); showMain(ui.pick); }
+  addEventListener("hashchange", ticket.run); // the page is already open and the Newsroom's link lands on it
+  await ticket.run(); // after the model: the editor opens only with Eliran there
 })();

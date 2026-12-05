@@ -28,8 +28,8 @@
 // Git Data API only (blobs, trees, commits, refs): GitHub refuses blobs over ~40 MB, so a file over PART is stored as
 // <path>.000, .001, ... and joined when read (scripts/studio_sync.py does the same). The token (fine-grained, Contents
 // read/write on eliran-studio only) is kept in this browser's localStorage and goes only to api.github.com.
-import { readTake, EXT } from "./take.js?v=16";
-import { libClips } from "./edit.js?v=16";
+import { readTake, EXT } from "./take.js?v=17";
+import { libClips } from "./edit.js?v=17";
 
 const CFG_KEY = "eliran-studio", STATE_KEY = "eliran-studio-state";
 const REPO = "MRyutu88/eliran-studio", API = "https://api.github.com", PART = 32 * 2 ** 20;
@@ -169,6 +169,7 @@ export function createStudio(ctx) {
   let remote = emptyRemote();
   let clips = new Map(); // lib -> local clip record (without the blob)
   let sending = null, busy = false, inflight = null, timer = null, lastErr = "", progress = null, viewing = null, viewUrl = null;
+  let wanted = ""; // a link to bring (#get from the Newsroom), shown on top until done
   let arrived = null; // {ok, libs}: what came in by a share / the gallery, shown on top until "✓ הבנתי"
   const jsonCache = new Map(); // blob sha -> parsed JSON (immutable)
 
@@ -343,7 +344,7 @@ export function createStudio(ctx) {
       changes[`media/${c.lib}/info.json`] = await api.putBlob(new Blob([JSON.stringify(pushed[c.lib], null, 1)], { type: "application/json" }));
     }
     const meta = { format: "eliran-studio-inbox", version: 1, id: req, kind: "take", by: "phone", at: Date.now(),
-      take: { id: t.id, name: t.name, ms: t.ms, at: t.at, videoType: t.videoType, dets: t.dets, audioStartMs }, opId: t.opId || null,
+      take: { id: t.id, name: t.name, ms: t.ms, at: t.at, videoType: t.videoType, dets: t.dets, audioStartMs }, opId: t.opId || null, ...(t.op ? { op: t.op } : {}),
       notes, links, markers: t.edit?.markers || [], edit: withEdit && t.edit ? t.edit : null, ...(want ? { want } : {}),
       ...(libs.length ? { clips: libs } : {}),
       files: items.map((x) => ({ name: x.name, bytes: x.blob.size, type: x.type, ...(x.orig ? { orig: x.orig } : {}) })) };
@@ -480,6 +481,7 @@ export function createStudio(ctx) {
       const p = mk("div", "st-progress"); p.append(mk("span"), mk("b")); p.querySelector("b").append(mk("i"));
       ui.body.append(p); paintProgress();
     }
+    if (wanted) paintWanted();
     if (arrived) paintArrived();
     if (api && sending) paintSend();
     paintPhone(); // the main way to get a clip (version 12): the "אלירן" app on this phone, no PC
@@ -493,6 +495,37 @@ export function createStudio(ctx) {
     paintRequests();
     paintRequestForm();
     paintSent();
+  }
+
+  // -- "שלח לסטודיו" on a link in the Newsroom (#get, version 17): the "אלירן" app takes it from the share sheet, or the PC
+  function paintWanted() {
+    const c = card("⬇ להביא לסטודיו", "בטלפון: משתפים לאפליקציה \"אלירן\", בוחרים התחלה וסוף ומורידים. או מבקשים מהמחשב (למטה, כשהוא דלוק).");
+    c.append(mk("b", "st-url", wanted));
+    const row = mk("div", "chips");
+    if (navigator.share) row.append(button("📱 לשתף לאפליקציה אלירן", () => navigator.share({ url: wanted }).catch(() => {}), "st-main"));
+    if (api) row.append(button("💻 שהמחשב יוריד", () => {
+      Object.assign(form, { url: wanted, open: true, err: "" }); wanted = ""; paint();
+      ui.body.querySelector(".st-more")?.scrollIntoView({ block: "center" });
+    }));
+    row.append(button("📋 להעתיק", () => navigator.clipboard?.writeText(wanted).catch(() => {})), button("✓ סיימתי", () => { wanted = ""; paint(); }));
+    c.append(row);
+  }
+  function get(url) { wanted = url; open(); }
+
+  // #project of a ticket: the newest project of its takes (or with this id) opens in the editor. -> false when none
+  async function openFor(id, takeIds) {
+    if (!api) return false;
+    await loadClips().catch(() => {});
+    await sync({ quiet: true });
+    const reqs = takeIds.map((t) => state.sent[t]?.req).filter(Boolean);
+    const p = remote.projects.filter((x) => x.id === id || takeIds.includes(x.take) || reqs.includes(x.inbox))
+      .sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
+    if (!p) return false;
+    // opened before and not updated since: the user's own work on it stays, no "replace?" question
+    const t = (await ctx.allTakes()).find((x) => x.id === p.take);
+    if (t?.edit && state.opened[p.id] >= (p.updated || 0)) ctx.openEditor(t);
+    else await openProject(p);
+    return true;
   }
 
   // -- a clip that came in by "שתף ← חדר ההקלטה" (sw.js) or from the gallery
@@ -576,7 +609,7 @@ export function createStudio(ctx) {
 
   function paintSend() {
     const t = sending;
-    sendForm ??= { notes: "", links: "", files: [], withEdit: !!t.edit, clips: null }; // clips null = chosen by clipsFor
+    sendForm ??= { notes: "", links: (t.opLinks || []).join("\n"), files: [], withEdit: !!t.edit, clips: null }; // clips null = chosen by clipsFor
     const f = sendForm;
     const c = card(`📤 לשלוח לסטודיו: ${t.name}`, iso([fmt(t.ms), `${mb(t.perf.size)} ביצוע`, t.edit ? "יש עריכה" : ""]));
     const notes = field("textarea", f, "notes", { rows: 3, placeholder: "מה לעשות עם ההקלטה? (הערות ל-Claude, לא חובה)" });
@@ -862,5 +895,5 @@ export function createStudio(ctx) {
   // the first check a few seconds after the page opens (not during the camera start)
   if (api) setTimeout(async () => { await loadClips().catch(() => {}); sync({ quiet: true }); }, 4000);
   window.__studio = { sync, open, close, received, editState, get remote() { return remote; }, get state() { return state; }, get clips() { return clips; }, get busy() { return busy; }, cfg: () => cfg };
-  return { open, close, sync, buildSettings, sent: (id) => state.sent[id] || null, loadClips, received, libraryList, libraryClip, musicList, musicTrack };
+  return { open, close, sync, get, openFor, buildSettings, sent: (id) => state.sent[id] || null, loadClips, received, libraryList, libraryClip, musicList, musicTrack };
 }

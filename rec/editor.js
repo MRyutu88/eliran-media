@@ -11,22 +11,22 @@
 // videos (a media item with vid, in the "תמונות" strip) and "📚 מדיה" (search the studio's clips, add one as the
 // background or as a pop-up).
 // Text in Hebrew; values from the take are set with textContent.
-import { readTake, PoseTrack } from "./take.js?v=16";
-import { FaceRig } from "./mapping.js?v=16";
-import { BG } from "./avatar.js?v=16";
+import { readTake, PoseTrack } from "./take.js?v=17";
+import { FaceRig } from "./mapping.js?v=17";
+import { BG } from "./avatar.js?v=17";
 import { newEdit, checkEdit, newId, sceneAt, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS, takeToOut, outToTake, outLength,
-         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval } from "./edit.js?v=16";
-import { cutBuffer, silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=16";
-import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=16";
-import { renderTake, support, SIZES } from "./render.js?v=16";
-import { BodyRig } from "./body.js?v=16";
-import { processVoice, voiceKey } from "./voice.js?v=16";
+         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval } from "./edit.js?v=17";
+import { cutBuffer, silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=17";
+import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=17";
+import { renderTake, support, SIZES } from "./render.js?v=17";
+import { BodyRig } from "./body.js?v=17";
+import { processVoice, voiceKey } from "./voice.js?v=17";
 import { composite, decode, mediaIds, hitImage, hitVideo, shownAt, segAt, videoNeeds, mixAudio, soundKey, layoutOf,
          SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS,
-         sourceFor, releaseIdle } from "./layers.js?v=16";
-import { addMusic, duckRanges, MUSIC_VOL, MUSIC_DUCK, DUCKS } from "./music.js?v=16";
-import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS } from "./text.js?v=16";
-import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=16";
+         sourceFor, releaseIdle } from "./layers.js?v=17";
+import { addMusic, duckRanges, MUSIC_VOL, MUSIC_DUCK, DUCKS } from "./music.js?v=17";
+import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS } from "./text.js?v=17";
+import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=17";
 
 const $ = (id) => document.getElementById(id);
 const fmtT = (ms) => {

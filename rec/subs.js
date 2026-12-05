@@ -3,8 +3,8 @@
 // top of everything in every editor and render frame (layers.js composite). The words come from the transcript (the
 // PC's Whisper through the studio repo, or a project), or are typed and spread over the speech (spreadWords).
 // Pages and layout are plain functions, so Node tests run them; drawing needs a 2D context.
-import { FONTS } from "./text.js?v=16";
-import { SUB_STYLE, isCut, takeToOut } from "./edit.js?v=16";
+import { FONTS } from "./text.js?v=17";
+import { SUB_STYLE, isCut, takeToOut } from "./edit.js?v=17";
 
 const GAP_MS = 700;   // a pause longer than this starts a new page
 const HOLD_MS = 350;  // a page stays this long after its last word (unless the next one starts first)
