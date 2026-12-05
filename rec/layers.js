@@ -7,10 +7,11 @@
 // the caller has set to the right time first (videoNeeds: the editor asks without waiting, the render waits).
 // Layouts per segment: "full" (the video on the whole frame, Eliran over it), "split" (video in the top half, Eliran in
 // the bottom half on the segment color), "corner" (a small window in front of Eliran, dragged like an image).
-import { BG } from "./avatar.js?v=15";
-import { drawVideo } from "./video.js?v=15";
-import { textCanvas, charCount, REF } from "./text.js?v=15";
-import { drawSubs } from "./subs.js?v=15";
+import { BG } from "./avatar.js?v=16";
+import { drawVideo } from "./video.js?v=16";
+import { textCanvas, charCount, REF } from "./text.js?v=16";
+import { drawSubs } from "./subs.js?v=16";
+import { softLimit } from "./music.js?v=16";
 
 export const MAX_SIDE = 2048; // decode size cap: enough for 1080x1920 with the slow zoom, small enough for a phone
 export const ANIMS = { pop: "צץ", slide: "החלקה", fade: "הופעה", cut: "חיתוך" };
@@ -33,13 +34,14 @@ const outCubic = (x) => 1 - Math.pow(1 - x, 3);
 const inCubic = (x) => x * x * x;
 const outBack = (x) => { const c = 1.7; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
 
-// Every media id the edit uses (the background segments and the images).
+// Every media id the edit uses (the background segments, the images and pop-up videos, a music file of the user's).
 export function mediaIds(edit) {
   const ids = new Set();
   if (edit?.bg0img) ids.add(edit.bg0img);
   if (edit?.bg0vid) ids.add(edit.bg0vid);
   for (const b of edit?.bg || []) { if (b.img) ids.add(b.img); if (b.vid) ids.add(b.vid); }
-  for (const m of edit?.media || []) if (m.img) ids.add(m.img);
+  for (const m of edit?.media || []) { if (m.img) ids.add(m.img); if (m.vid) ids.add(m.vid); }
+  if (edit?.music?.track?.startsWith("media:")) ids.add(edit.music.track.slice(6));
   return ids;
 }
 
@@ -83,11 +85,26 @@ export const clipEnd = (seg, srcMs = Infinity) => Math.min(seg.vto ?? Infinity, 
 // True when the clip has ended and the segment is set to hide it then (vend "hide"; default "freeze" = the frame stays).
 export const videoGone = (seg, t, srcMs = Infinity) =>
   seg.vend === "hide" && (seg.vfrom || 0) + (t - seg.t) >= clipEnd(seg, srcMs);
-// The video frames needed at t: [{vid, ms}] (the segment, and the one before it during a fade).
+// ms into the video of a pop-up item at take time t (version 16): from vfrom on, held at vto; after the file's end the
+// source keeps its last frame.
+export const popTime = (m, t) => {
+  const v = Math.max(0, (m.vfrom || 0) + (t - m.t));
+  return m.vto != null ? Math.min(v, m.vto) : v;
+};
+// The video frames needed at t: [{vid, ms, key?}] (the background segment, the one before it during a fade, and the
+// pop-up videos on screen; key = the item's id, which has its own reader of the file).
 export function videoNeeds(edit, t) {
   const { cur, prev } = segAt(edit, t), out = [];
   for (const s of [cur, prev]) if (s?.vid && !videoGone(s, t) && !out.some((o) => o.vid === s.vid)) out.push({ vid: s.vid, ms: videoTime(s, t) });
+  for (const m of edit.media || []) if (m.vid && t >= m.t && t <= m.t + m.dur) out.push({ vid: m.vid, ms: popTime(m, t), key: m.id });
   return out;
+}
+// The reader for one need (null / undefined when the file is missing).
+export const sourceFor = (videos, need) => (need.key ? videos?.get(need.vid)?.clone(need.key) : videos?.get(need.vid));
+// The pop-ups' decoders that are not needed now are closed (a phone has only a few).
+export function releaseIdle(videos, needs) {
+  const keep = new Set(needs.map((n) => n.key).filter(Boolean));
+  for (const v of videos?.values() || []) v?.release(keep);
 }
 // Where Eliran is drawn for a segment: the whole frame, or the bottom half in "split" (9:16 kept, so he fits its height).
 function eliranBox(seg, w, h) {
@@ -158,7 +175,7 @@ function drawBackground(g, w, h, at, t, bitmaps, videos) {
   } else drawSeg(g, w, h, cur, t, bitmaps, videos);
 }
 
-// ---- images --------------------------------------------------------------------------------------------------
+// ---- images and pop-up videos --------------------------------------------------------------------------------
 // How long typing in a text takes: 55 ms a letter, at most 60% of its time and 2.5 s.
 const typeMs = (m) => Math.max(1, Math.min(charCount(m) * 55, m.dur * 0.6, 2500));
 // The state of image (or text) m at t, or null when it is not on screen: {alpha, scale, dx, dy} (dx/dy in frame fractions).
@@ -190,7 +207,13 @@ function stateAt(m, t) {
   }
   return st;
 }
-// The image's box at full size, in output pixels: {cx, cy, dw, dh} (null without a bitmap).
+// What a media item shows: the bitmap, or for a pop-up video its reader {width, height, src} (null = missing).
+function picOf(m, bitmaps, videos) {
+  if (!m.vid) return bitmaps?.get(m.img) || null;
+  const src = videos?.get(m.vid)?.clone(m.id);
+  return src ? { width: src.w, height: src.h, src } : null;
+}
+// The item's box at full size, in output pixels: {cx, cy, dw, dh} (null without a picture).
 function boxOf(m, bmp, w, h) {
   if (!bmp) return null;
   const dw = (m.w || 0.6) * w, dh = dw * bmp.height / bmp.width;
@@ -198,7 +221,7 @@ function boxOf(m, bmp, w, h) {
 }
 function drawImage(g, w, h, m, st, bmp, selected) {
   const box = boxOf(m, bmp, w, h);
-  if (!box) return;
+  if (!box || (bmp.src && !bmp.src.cur)) return;
   const { dw, dh } = box;
   g.save();
   g.globalAlpha = st.alpha;
@@ -213,7 +236,8 @@ function drawImage(g, w, h, m, st, bmp, selected) {
     g.shadowColor = "transparent";
     g.beginPath(); g.roundRect(-dw / 2, -dh / 2, dw, dh, r); g.clip();
   }
-  g.drawImage(bmp, -dw / 2, -dh / 2, dw, dh);
+  if (bmp.src) drawVideo(g, bmp.src.cur, bmp.src.rot, -dw / 2, -dh / 2, dw, dh);
+  else g.drawImage(bmp, -dw / 2, -dh / 2, dw, dh);
   g.restore();
   if (selected) { // the editor only: a dashed frame on the selected image
     g.save();
@@ -253,29 +277,29 @@ function drawTexts(g, w, h, edit, t, layer, sel) {
     if (st) drawText(g, w, h, m, st, m.id === sel);
   }
 }
-function drawImages(g, w, h, edit, t, bitmaps, layer, sel) {
+function drawImages(g, w, h, edit, t, bitmaps, videos, layer, sel) {
   for (const m of edit.media || []) {
     if ((m.layer === "back" ? "back" : "front") !== layer) continue;
     const st = stateAt(m, t);
-    if (st) drawImage(g, w, h, m, st, bitmaps?.get(m.img), m.id === sel);
+    if (st) drawImage(g, w, h, m, st, picOf(m, bitmaps, videos), m.id === sel);
   }
 }
 
-// One frame: background (color, image or video), images behind, Eliran (gl = the WebGL canvas, any size, 9:16; the
+// One frame: background (color, image or video), images and pop-up videos behind, Eliran (gl = the WebGL canvas, any size, 9:16; the
 // bottom half in "split"), the corner video, images in front, texts, subtitles. opts.sel = the id of an image or background
 // segment to mark (editor preview only); opts.pages = subs.js subPages(edit.subs, edit), so they are not grouped every frame.
 // videos = Map id -> VideoSource (version 8).
 export function composite(g, w, h, edit, t, gl, bitmaps, opts = {}, videos = null) {
   const at = segAt(edit, t), q = smooth(at.p);
   drawBackground(g, w, h, at, t, bitmaps, videos);
-  drawImages(g, w, h, edit, t, bitmaps, "back", opts.sel);
+  drawImages(g, w, h, edit, t, bitmaps, videos, "back", opts.sel);
   drawTexts(g, w, h, edit, t, "back", opts.sel);
   const a = eliranBox(at.cur, w, h), b = at.prev ? eliranBox(at.prev, w, h) : a; // a fade between layouts moves the box
   const lerp = (k) => b[k] + (a[k] - b[k]) * q;
   g.drawImage(gl, lerp("x"), lerp("y"), lerp("w"), lerp("h"));
   if (at.prev && layoutOf(at.prev) === "corner") drawCorner(g, w, h, at.prev, t, videos, 1 - q, false);
   if (layoutOf(at.cur) === "corner") drawCorner(g, w, h, at.cur, t, videos, q, opts.sel === at.cur.id);
-  drawImages(g, w, h, edit, t, bitmaps, "front", opts.sel);
+  drawImages(g, w, h, edit, t, bitmaps, videos, "front", opts.sel);
   drawTexts(g, w, h, edit, t, "front", opts.sel); // texts on top of everything
   drawSubs(g, w, h, edit, t, opts.pages); // and the subtitles over them (version 13, subs.js; pages = subPages, cached)
 }
@@ -292,17 +316,29 @@ export function hitVideo(edit, t, fx, fy, videos) {
 
 // ---- sound -----------------------------------------------------------------------------------------------------
 // The whole take's sound on the take clock (sample 0 = t 0): Eliran's voice (shifted by voiceStart ms, as the mic
-// started after t0) + the sound of every video segment at its volume (vol 0..1, default VOL), from vfrom on, silent
-// after the clip's end (the trim end vto, or the video's end). One function for the editor playback and the render, so they sound the same.
+// started after t0) + the sound of every video segment and pop-up video at its volume (vol 0..1, default VOL), from
+// vfrom on, silent after the clip's end (the trim end vto, or the video's end). One function for the editor playback and
+// the render, so they sound the same. The music is not here: it is added on the output clock, after the cuts (music.js).
 // sounds = Map vid -> AudioBuffer at sampleRate (null = no sound). -> AudioBuffer, or null when there is nothing.
 export const VOL = 0.5;
 export function mixAudio({ voice, voiceStart = 0, edit, sounds, lengthMs, sampleRate }) {
   const sr = voice?.sampleRate || sampleRate || 48000, n = Math.max(1, Math.round(lengthMs / 1000 * sr));
   const segs = segments(edit), used = [];
-  segs.forEach((s, i) => {
-    const buf = s.vid ? sounds?.get(s.vid) : null, vol = s.vol ?? VOL;
-    if (buf && vol > 0 && buf.sampleRate === sr) used.push({ s, buf, vol, end: segs[i + 1]?.t ?? lengthMs, prev: segs[i - 1], next: segs[i + 1] });
-  });
+  // the same video going on across a segment change (a layout change mid-video) is not faded there
+  const goesOn = (a, b) => a && b && a.vid === b.vid && Math.abs(videoTime(a, b.t) - (b.vfrom || 0)) < 1 && (a.vol ?? VOL) === (b.vol ?? VOL);
+  // one clip's sound: on the take from `from` to `to` ms, the file read from vfrom (+ the file's length / trim end)
+  const add = (x, from, to, fadeIn, fadeOut) => {
+    const buf = x.vid ? sounds?.get(x.vid) : null, vol = x.vol ?? VOL;
+    if (!buf || vol <= 0 || buf.sampleRate !== sr) return;
+    const a = Math.round(from / 1000 * sr), off = Math.round((x.vfrom || 0) / 1000 * sr) - a;
+    // the end, or the trim end if it comes first (a 10 ms fade there, as at any cut)
+    let b = Math.min(n, Math.round(to / 1000 * sr));
+    const trimmed = x.vto != null && Math.round(x.vto / 1000 * sr) - off < b;
+    if (trimmed) b = Math.round(x.vto / 1000 * sr) - off;
+    if (b > a) used.push({ buf, vol, a, b, off, fadeIn, fadeOut: fadeOut || trimmed });
+  };
+  segs.forEach((s, i) => add(s, s.t, segs[i + 1]?.t ?? lengthMs, !goesOn(segs[i - 1], s), !goesOn(s, segs[i + 1])));
+  for (const m of edit.media || []) if (m.vid) add(m, m.t, m.t + m.dur, true, true);
   if (!voice && !used.length) return null;
   const ch = Math.min(2, Math.max(voice?.numberOfChannels || 1, ...used.map((u) => u.buf.numberOfChannels)));
   const out = new AudioBuffer({ length: n, numberOfChannels: ch, sampleRate: sr });
@@ -314,16 +350,8 @@ export function mixAudio({ voice, voiceStart = 0, edit, sounds, lengthMs, sample
       for (let i = Math.max(0, shift); i < n; i++) { const j = i - shift; if (j >= src.length) break; d[i] = src[j]; }
     }
   }
-  // the same video going on across a segment change (a layout change mid-video) is not faded there
-  const goesOn = (a, b) => a && b && a.vid === b.vid && Math.abs(videoTime(a, b.t) - (b.vfrom || 0)) < 1 && (a.vol ?? VOL) === (b.vol ?? VOL);
   const RAMP = Math.round(0.01 * sr);
-  for (const { s, buf, vol, end, prev, next } of used) {
-    const a = Math.round(s.t / 1000 * sr), off = Math.round((s.vfrom || 0) / 1000 * sr) - a;
-    // the segment's end, or the trim end if it comes first (a 10 ms fade there, as at any cut)
-    let b = Math.min(n, Math.round(end / 1000 * sr));
-    if (s.vto != null) b = Math.min(b, Math.round(s.vto / 1000 * sr) - off);
-    if (b <= a) continue;
-    const fadeIn = !goesOn(prev, s), fadeOut = !goesOn(s, next) || b < Math.round(end / 1000 * sr);
+  for (const { buf, vol, a, b, off, fadeIn, fadeOut } of used) {
     for (let c = 0; c < ch; c++) {
       const src = buf.getChannelData(Math.min(c, buf.numberOfChannels - 1)), d = data[c];
       for (let i = a; i < b; i++) {
@@ -337,24 +365,21 @@ export function mixAudio({ voice, voiceStart = 0, edit, sounds, lengthMs, sample
       }
     }
   }
-  // a soft limit above 0.9 so voice + video never clip hard
-  if (used.length) for (const d of data) for (let i = 0; i < n; i++) {
-    const x = d[i], ax = Math.abs(x);
-    if (ax > 0.9) d[i] = Math.sign(x) * (0.9 + 0.1 * Math.tanh((ax - 0.9) / 0.1));
-  }
+  if (used.length) for (const d of data) softLimit(d);
   return out;
 }
 // A key that changes when the mix would (the editor re-mixes only then).
-export const soundKey = (edit) => JSON.stringify(segments(edit).map((s) => [s.t, s.vid || 0, s.vfrom || 0, s.vto ?? -1, s.vol ?? VOL]));
+export const soundKey = (edit) => JSON.stringify([segments(edit).map((s) => [s.t, s.vid || 0, s.vfrom || 0, s.vto ?? -1, s.vol ?? VOL]),
+  (edit.media || []).filter((m) => m.vid).map((m) => [m.t, m.dur, m.vid, m.vfrom || 0, m.vto ?? -1, m.vol ?? VOL])]);
 
 // The topmost image or text on screen at t under the point (fx, fy in frame fractions), or null. In drawing order
 // from the top: front texts, front images, back texts, back images.
-export function hitImage(edit, t, fx, fy, bitmaps) {
+export function hitImage(edit, t, fx, fy, bitmaps, videos) {
   const imgs = [...(edit.media || [])], texts = [...(edit.texts || [])];
   const front = (l) => l.filter((m) => m.layer !== "back").reverse(), back = (l) => l.filter((m) => m.layer === "back").reverse();
   const order = [...front(texts), ...front(imgs), ...back(texts), ...back(imgs)];
   for (const m of order) {
-    const st = stateAt(m, t), box = st && (m.text != null ? textBox(m, 1, 1) : boxOf(m, bitmaps?.get(m.img), 1, 1));
+    const st = stateAt(m, t), box = st && (m.text != null ? textBox(m, 1, 1) : boxOf(m, picOf(m, bitmaps, videos), 1, 1));
     if (!box) continue;
     // into the image's own frame (aspect 9:16 kept: x in widths, y in heights -> both in widths)
     const px = (fx - box.cx - st.dx), py = (fy - box.cy - st.dy) * 16 / 9;

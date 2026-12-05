@@ -7,21 +7,26 @@
 // close over them (a ✂ mark on the ruler, tap = put it back); every time shown is output time, the edit keeps take time
 // (O() / T() convert). Playback plays the output (the cut sound, cuts.js). Clips Claude suggested (approved: false)
 // show "⏳" until the user approves or rejects them; the render leaves them out.
+// Since version 16: "🎵 מוזיקה" (a track under the whole video, ducked while he talks, music.js; its own strip), pop-up
+// videos (a media item with vid, in the "תמונות" strip) and "📚 מדיה" (search the studio's clips, add one as the
+// background or as a pop-up).
 // Text in Hebrew; values from the take are set with textContent.
-import { readTake, PoseTrack } from "./take.js?v=15";
-import { FaceRig } from "./mapping.js?v=15";
-import { BG } from "./avatar.js?v=15";
+import { readTake, PoseTrack } from "./take.js?v=16";
+import { FaceRig } from "./mapping.js?v=16";
+import { BG } from "./avatar.js?v=16";
 import { newEdit, checkEdit, newId, sceneAt, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS, takeToOut, outToTake, outLength,
-         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval } from "./edit.js?v=15";
-import { cutBuffer, silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=15";
-import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=15";
-import { renderTake, support, SIZES } from "./render.js?v=15";
-import { BodyRig } from "./body.js?v=15";
-import { processVoice, voiceKey } from "./voice.js?v=15";
+         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval } from "./edit.js?v=16";
+import { cutBuffer, silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=16";
+import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=16";
+import { renderTake, support, SIZES } from "./render.js?v=16";
+import { BodyRig } from "./body.js?v=16";
+import { processVoice, voiceKey } from "./voice.js?v=16";
 import { composite, decode, mediaIds, hitImage, hitVideo, shownAt, segAt, videoNeeds, mixAudio, soundKey, layoutOf,
-         SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS } from "./layers.js?v=15";
-import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS } from "./text.js?v=15";
-import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=15";
+         SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS,
+         sourceFor, releaseIdle } from "./layers.js?v=16";
+import { addMusic, duckRanges, MUSIC_VOL, MUSIC_DUCK, DUCKS } from "./music.js?v=16";
+import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS } from "./text.js?v=16";
+import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=16";
 
 const $ = (id) => document.getElementById(id);
 const fmtT = (ms) => {
@@ -29,13 +34,15 @@ const fmtT = (ms) => {
   return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`;
 };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const ROW = { camera: 0, effects: 1, bg: 2, media: 3, text: 4, subs: 5, markers: 6 };
+const ROW = { camera: 0, effects: 1, bg: 2, media: 3, text: 4, subs: 5, markers: 6, music: 7 }; // music: only when there is one
+const PANELS = ["cuts", "subs", "music", "library"]; // panels that are not an item on the strips
 const RULER = 18, ROW_H = 28;
 const secs = (ms) => (ms / 1000).toFixed(1);
 const light = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); return r * 0.3 + g * 0.59 + b * 0.11 > 150; };
 
 // ctx: {stage, getAudio() -> AudioContext, putTake(rec), storeTake(rec), openResult(rec), say(text, bad),
-//       media: {put(rec), get(id)} (the picked images, app.js "media:<id>"),
+//       media: {put(rec), get(id)} (the picked images, videos and music files, app.js "media:<id>"),
+//       library: {list(), get(lib)} (the studio's clips), tracks: {list(), get(id)} (its music) — studio.js,
 //       bodySettings (body.js, the current "⚙ הגדרות"), voiceSettings (voice.js), openSettings(), onClose(saved)}
 // Draft: the edit is the take's draft. It is saved on every change (400 ms later) and the bar says so ("✓ נשמר");
 // "שמור וסגור" saves at once and leaves; the takes list shows it under "טיוטות" until it is rendered.
@@ -46,7 +53,7 @@ export function createEditor(ctx) {
     zin: $("ed-zin"), zout: $("ed-zout"), set: $("ed-set"), tl: $("ed-tl"), content: $("ed-content"), add: $("ed-add"),
     addCam: $("ed-add-cam"), addFx: $("ed-add-fx"), addBg: $("ed-add-bg"), addImg: $("ed-add-img"), addText: $("ed-add-text"), pick: $("ed-pick"),
     add2: $("ed-add2"), addCut: $("ed-add-cut"), addMark: $("ed-add-mark"), addSubs: $("ed-add-subs"), pending: $("ed-pending"),
-    pickVid: $("ed-pick-vid"),
+    pickVid: $("ed-pick-vid"), pickAudio: $("ed-pick-audio"), addMusic: $("ed-add-music"), addLib: $("ed-add-lib"),
     comp: $("ed-comp"),
     sheet: $("ed-sheet"), shTitle: $("ed-sh-title"), shBody: $("ed-sh-body"), shHere: $("ed-sh-here"),
     shDel: $("ed-sh-del"), shOk: $("ed-sh-ok"), close: $("ed-close"), render: $("ed-render"), saved: $("ed-saved"),
@@ -70,7 +77,8 @@ export function createEditor(ctx) {
     S = { rec, data, edit, pose: new PoseTrack(data, rig, body), dur: data.header.durationMs, tv: 0, k: 0.06,
           playing: false, sel: null, undo: [], buffer: null, raw: null, voiceKey: null, src: null, rendering: false,
           bmp: new Map(), thumbs: new Map(), videos: new Map(), sounds: new Map(), mix: null, mixKey: null, notes: new Map(),
-          outMix: null, outKey: null, pages: subPages(edit.subs, edit), cutA: null, silLevel: "normal", subText: "" };
+          outMix: null, outKey: null, pages: subPages(edit.subs, edit), cutA: null, silLevel: "normal", subText: "",
+          track: null, trackId: null, trackJob: Promise.resolve(), tracks: null, library: null, libQ: "" };
     await loadMedia(mediaIds(edit));
     await Promise.race([loadFonts(), new Promise((r) => setTimeout(r, 4000))]); // local files; a slow one draws later
     if (data.audio) {
@@ -81,6 +89,7 @@ export function createEditor(ctx) {
       } catch (e) { console.warn("editor audio", e); }
     }
     remix();
+    loadTrack(); // the music file may still be coming from the studio: it joins the sound when it is here
     showSaved(rec.edit ? "saved" : "new");
     ctx.say("");
     ui.title.textContent = rec.name;
@@ -137,14 +146,41 @@ export function createEditor(ctx) {
     S.outKey = null;
     recut();
   }
-  // The output's sound (version 13): the take-clock mix with the cuts taken out (cuts.js), made again when they change.
+  // The output's sound (version 13): the take-clock mix with the cuts taken out (cuts.js), then the music under it,
+  // ducked while he talks (version 16, music.js); made again when the cuts or the music change.
   function recut() {
     if (!S) return;
-    const key = JSON.stringify(S.edit.cuts.map((c) => [c.from, c.to]));
+    const m = S.edit.music, tr = m && S.track?.id === m.track ? S.track.buf : null;
+    const key = JSON.stringify([S.edit.cuts.map((c) => [c.from, c.to]), tr ? [m.track, m.vol, m.duck, m.from] : 0]);
     if (key === S.outKey) return;
     S.outKey = key;
-    S.outMix = cutBuffer(S.mix, S.edit, S.dur);
+    let out = cutBuffer(S.mix, S.edit, S.dur);
+    if (tr && (!out || out.sampleRate === tr.sampleRate))
+      out = addMusic(out, tr, m, duckRanges(S.buffer, voiceStart(), S.edit), outLength(S.edit, S.dur));
+    S.outMix = out;
     if (S.playing) { pause(); play(); }
+  }
+  // The decoded track of edit.music: a file of the user's ("media:<id>") or the studio's music library.
+  function loadTrack() {
+    if (!S) return Promise.resolve();
+    const id = S.edit.music?.track || null;
+    if (id === S.trackId) return S.trackJob;
+    S.trackId = id; S.track = null;
+    const s0 = S;
+    return (S.trackJob = (async () => {
+      let rec = null, buf = null;
+      if (id) {
+        try {
+          rec = id.startsWith("media:") ? await ctx.media.get(id.slice(6)) : await ctx.tracks.get(id);
+          if (rec?.blob) buf = await audioOf(rec.blob, S?.buffer?.sampleRate || ctx.getAudio()?.sampleRate || 48000);
+        } catch (e) { console.warn("music", id, e); }
+      }
+      if (S !== s0 || S.trackId !== id) return;
+      S.track = id ? { id, buf, blob: buf ? rec.blob : null, title: rec?.title || rec?.name || id, credit: rec?.credit || "",
+                       ms: buf ? Math.round(buf.duration * 1000) : 0 } : null;
+      S.outKey = null; recut(); draw();
+      if (S.sel === "music") sheet();
+    })());
   }
   let mixTimer = null;
   const remixSoon = () => { clearTimeout(mixTimer); mixTimer = setTimeout(remix, 150); };
@@ -162,6 +198,7 @@ export function createEditor(ctx) {
     saveTimer = setTimeout(flushSave, 400);
     showSaved("dirty");
     remixSoon();
+    loadTrack();
     draw();
   }
   // -> Promise: true saved, false failed, undefined nothing to save.
@@ -242,7 +279,9 @@ export function createEditor(ctx) {
     }
     S.pose.at(S.tv);
     applyScene(stage, sceneAt(S.edit, S.tv, stage));
-    for (const n of videoNeeds(S.edit, S.tv)) S.videos.get(n.vid)?.want(n.ms); // the preview: the latest frame wins
+    const needs = videoNeeds(S.edit, S.tv);
+    releaseIdle(S.videos, needs);
+    for (const n of needs) sourceFor(S.videos, n)?.want(n.ms); // the preview: the latest frame wins
     place();
   }
 
@@ -265,6 +304,7 @@ export function createEditor(ctx) {
   function draw() {
     if (!S) return;
     const { k, dur, edit } = S, c = ui.content, od = outDur(), pend = pendingIds();
+    ui.tl.classList.toggle("has-music", !!edit.music);
     c.replaceChildren();
     c.style.width = `${od * k}px`;
     // ruler (output time)
@@ -314,12 +354,13 @@ export function createEditor(ctx) {
       withThumb(it, b.vid || b.img);
       pendMark(it, b.vid || b.img);
     });
-    // images
+    // images and pop-up videos (version 16)
     for (const m of edit.media) {
-      const it = item(3, m.id, m.t, m.t + m.dur, m.layer === "back" ? "🖼 מאחור" : "🖼", "#3DD9C9", "#16101C");
-      withThumb(it, m.img);
-      if (!S.bmp.get(m.img)) it.textContent = "⚠ חסרה";
-      pendMark(it, m.img);
+      const icon = m.vid ? "🎬" : "🖼";
+      const it = item(3, m.id, m.t, m.t + m.dur, m.layer === "back" ? icon + " מאחור" : icon, "#3DD9C9", "#16101C");
+      withThumb(it, m.vid || m.img);
+      if (m.vid ? !S.videos.get(m.vid) : !S.bmp.get(m.img)) it.textContent = "⚠ חסרה";
+      pendMark(it, m.vid || m.img);
     }
     // texts: the first line, on the text's own color (the box color for box / highlight)
     for (const x of edit.texts) {
@@ -330,6 +371,11 @@ export function createEditor(ctx) {
     for (const pg of S.pages) item(5, "sub:" + pg.i, pg.from, pg.show, pg.words.map((w) => w.w).join(" "), "#FFF6EE", "#16101C");
     // markers (version 13): a point with its note
     for (const m of edit.markers) item(6, m.id, m.t, m.t, "📍 " + (String(m.note || "").split("\n")[0] || "…"), "#FFD23F", "#16101C", 64);
+    // the music (version 16): one block under the whole video
+    if (edit.music) {
+      const tr = S.track?.id === edit.music.track ? S.track : null;
+      item(ROW.music, "music", 0, dur, "🎵 " + (tr ? (tr.buf ? tr.title : "⚠ המוזיקה חסרה") : "טוען…"), "#A6E35A", "#16101C");
+    }
     // the cuts: a ✂ on the ruler where the output jumps over a cut part (tap = its panel, "↺ החזר")
     for (const cut of edit.cuts) {
       if (cut.from >= dur) continue;
@@ -391,14 +437,14 @@ export function createEditor(ctx) {
         return true;
       },
     });
-    if (id === "cuts" || id === "subs") return {}; // the "✂ חיתוך" / "💬 כתוביות" panels (no item)
+    if (PANELS.includes(id)) return {}; // the "✂ חיתוך" / "💬 כתוביות" / "🎵 מוזיקה" / "📚 מדיה" panels (no item)
     if (String(id).startsWith("sub:")) return S.pages[Number(id.slice(4))] || null; // a page of subtitles
     return e.camera.find((x) => x.id === id) || e.effects.find((x) => x.id === id) || e.bg.find((x) => x.id === id)
       || e.media.find((x) => x.id === id) || e.texts.find((x) => x.id === id) || e.cuts.find((x) => x.id === id)
       || e.markers.find((x) => x.id === id) || null;
   }
-  const movable = (id) => id !== "cam0" && id !== "bg0" && kindOf(id) !== "cut" && kindOf(id) !== "cuts" && kindOf(id) !== "subs" && kindOf(id) !== "page";
-  const kindOf = (id) => (id === "cuts" || id === "subs" ? id : String(id).startsWith("sub:") ? "page"
+  const movable = (id) => id !== "cam0" && id !== "bg0" && !PANELS.includes(id) && kindOf(id) !== "cut" && kindOf(id) !== "page";
+  const kindOf = (id) => (PANELS.includes(id) ? id : String(id).startsWith("sub:") ? "page"
     : id === "cam0" || S.edit.camera.some((x) => x.id === id) ? "camera"
     : S.edit.effects.some((x) => x.id === id) ? "effects" : S.edit.media.some((x) => x.id === id) ? "media"
     : S.edit.texts.some((x) => x.id === id) ? "text" : S.edit.cuts.some((x) => x.id === id) ? "cut"
@@ -507,14 +553,16 @@ export function createEditor(ctx) {
     if (!it) { select(null); return; }
     const kind = kindOf(id), body = ui.shBody, fixed = id === "cam0" || id === "bg0";
     body.replaceChildren();
-    ui.shDel.hidden = ui.shHere.hidden = fixed || kind === "cut" || kind === "cuts" || kind === "subs";
+    ui.shDel.hidden = ui.shHere.hidden = fixed || kind === "cut" || PANELS.includes(kind);
     const at = fixed ? "בפתיחה" : fmtT(O(it.t ?? it.from ?? 0)); // output time
     if (kind === "cuts") { ui.shTitle.textContent = "✂ חיתוך ההקלטה"; cutsPanel(body); return; }
     if (kind === "cut") { ui.shTitle.textContent = `✂ קטע שנמחק · ${at}`; cutPanel(it, body); return; }
     if (kind === "marker") { ui.shTitle.textContent = `📍 סמן · ${at}`; markerPanel(it, body); return; }
     if (kind === "subs") { ui.shTitle.textContent = "💬 כתוביות"; subsPanel(body); return; }
+    if (kind === "music") { ui.shTitle.textContent = "🎵 מוזיקה"; musicPanel(body); return; }
+    if (kind === "library") { ui.shTitle.textContent = "📚 מדיה מהסטודיו"; libraryPanel(body); return; }
     if (kind === "page") { ui.shTitle.textContent = `💬 כתוביות · ${at}`; pagePanel(it, body); return; }
-    if (kind === "media" && it.approved === false) body.append(...pendingField(it.img));
+    if (kind === "media" && it.approved === false) body.append(...pendingField(it.vid || it.img));
     if (kind === "bg" && it.approved === false) body.append(...pendingField(it.vid || it.img));
     if (kind === "camera") {
       ui.shTitle.textContent = `מצלמה · ${at}`;
@@ -540,11 +588,14 @@ export function createEditor(ctx) {
         chips("עוצמה", [[0.5, "עדין"], [1, "רגיל"], [1.5, "חזק"]], it.strength, (v) => { it.strength = v; }),
       );
     } else if (kind === "media") {
-      ui.shTitle.textContent = `תמונה · ${at}`;
+      ui.shTitle.textContent = `${it.vid ? "וידאו קופץ" : "תמונה"} · ${at}`;
       const spot = Object.keys(SPOTS).find((k) => Math.abs(SPOTS[k].x - it.x) < 0.01 && Math.abs(SPOTS[k].y - it.y) < 0.01) ?? null;
-      body.append(
+      if (it.vid) body.append(...popFields(it));
+      else body.append(
         imageField(it, false),
         chips("משך", [[1000, "1 ש׳"], [2000, "2 ש׳"], [3000, "3 ש׳"], [5000, "5 ש׳"], [8000, "8 ש׳"]], it.dur, (v) => { it.dur = v; }),
+      );
+      body.append(
         chips("כניסה", Object.entries(ANIMS), it.anim, (v) => { it.anim = v; if (v === "slide" && !it.dir) it.dir = "right"; }),
       );
       if (it.anim === "slide") body.append(chips("כיוון", Object.entries(SLIDE_DIRS), it.dir, (v) => { it.dir = v; }));
@@ -554,7 +605,7 @@ export function createEditor(ctx) {
         slider("סיבוב", -30, 30, 1, it.rot || 0, (v) => { it.rot = v; }, ["↺", "↻"]),
         chips("סגנון", [["plain", "רגיל"], ["sticker", "סטיקר"]], it.style, (v) => { it.style = v; }),
         chips("שכבה", [["front", "לפני אלירן"], ["back", "מאחורי אלירן"]], it.layer === "back" ? "back" : "front", (v) => { it.layer = v; }),
-        el("p", "ed-tip", "אפשר גם לגרור את התמונה על המסך, ולצבוט בשתי אצבעות כדי לשנות את הגודל."),
+        el("p", "ed-tip", `אפשר גם לגרור את ${it.vid ? "הווידאו" : "התמונה"} על המסך, ולצבוט בשתי אצבעות כדי לשנות את הגודל.`),
       );
     } else if (kind === "text") {
       ui.shTitle.textContent = `טקסט · ${at}`;
@@ -844,6 +895,7 @@ export function createEditor(ctx) {
       let m = null;
       try { m = await ctx.media.get(id); } catch (e) { console.warn("media", id, e); }
       if (m?.kind === "video") { await loadVideo(id, m.blob); continue; }
+      if (m?.kind === "audio") continue; // a music file of the user's: loadTrack
       let bmp = null;
       try { if (m?.blob) bmp = await decode(m.blob); } catch (e) { console.warn("media", id, e); }
       S.bmp.set(id, bmp);
@@ -1046,6 +1098,187 @@ export function createEditor(ctx) {
     S.edit.media.push(m); changed(before); select(m.id);
   };
 
+  // ---- pop-up video (version 16): a media item with vid; its picture settings are the image's (sheet) -----------
+  // item: {id, t, dur, vid, vfrom, vto?, vol, x, y, w, rot, anim, style, layer, lib?, approved?}
+  function popFields(it) {
+    const src = S.videos.get(it.vid);
+    if (!src) return [el("p", "ed-warn", "⚠ הווידאו לא נמצא בטלפון (או שלא נפתח). אפשר למחוק ולהוסיף שוב מ-📚 מדיה.")];
+    const max = Math.max(100, Math.floor(src.ms / 100) * 100), out = [];
+    out.push(el("p", "ed-tip", `${fmtT(src.ms)} · ${src.w}×${src.h}${src.audio ? "" : " · בלי קול"}`));
+    const whole = Math.round(Math.max(500, Math.min(clipEnd(it, src.ms) - (it.vfrom || 0), S.dur - it.t)));
+    out.push(chips("משך", [[2000, "2 ש׳"], [3000, "3 ש׳"], [5000, "5 ש׳"], [8000, "8 ש׳"], [whole, "כל הקטע"]], it.dur, (v) => { it.dur = v; }));
+    const show = (v) => { if (!S.playing) seek(Math.min(it.t + it.dur, Math.max(it.t + 320, it.t + v - (it.vfrom || 0))), true); };
+    const from = slider("מאיפה בווידאו", 0, max, 100, it.vfrom || 0, (v) => {
+      it.vfrom = Math.min(v, (it.vto ?? max) - 100); show(it.vfrom);
+    }, null, (v) => fmtT(Math.min(v, (it.vto ?? max) - 100)));
+    const to = slider("עד איפה בווידאו", 0, max, 100, Math.min(it.vto ?? max, max), (v) => {
+      v = Math.max(v, (it.vfrom || 0) + 100);
+      if (v >= max) delete it.vto; else it.vto = v;
+      show(v - 1);
+    }, null, (v) => (v >= max ? "עד הסוף" : fmtT(Math.max(v, (it.vfrom || 0) + 100))));
+    for (const w of [from, to]) w.querySelector("input").addEventListener("change", () => S && sheet());
+    out.push(from, to);
+    const clip = clipEnd(it, src.ms) - (it.vfrom || 0);
+    if (clip < it.dur - 50) out.push(el("p", "ed-tip", `הקטע מהווידאו ${secs(clip)} ש׳: אחריו התמונה האחרונה נשארת.`));
+    if (src.audio) out.push(slider("עוצמת הקול", 0, 100, 5, Math.round((it.vol ?? VOL) * 100), (v) => { it.vol = v / 100; }, ["🔇", "🔊"], (v) => `${v}%`));
+    return out;
+  }
+  // a credit for the caption (edit.sources), once per library item
+  function credit(entry) {
+    if (!entry.url || S.edit.sources.some((x) => x.lib === entry.lib)) return;
+    S.edit.sources.push(Object.fromEntries(Object.entries(entry).filter(([, v]) => v)));
+  }
+  // A new pop-up at the playhead (the video already loaded as media id mid). extra = {lib?, approved?}; src_ = credit.
+  function addPop(mid, src, extra = {}, entry = null) {
+    const t = Math.round(Math.min(S.tv, Math.max(0, S.dur - 500))), before = snap();
+    const w = Math.min(0.7, 0.45 * (16 / 9) * src.w / src.h); // at most 70% of the width, about 45% of the height
+    const m = { id: newId(), t, dur: Math.round(Math.max(500, Math.min(5000, src.ms, S.dur - t))), vid: mid, vfrom: 0, vol: VOL,
+                x: 0.5, y: 0.3, w: Math.round(w * 100) / 100, rot: 0, anim: "pop", style: "sticker", layer: "front", ...extra };
+    S.edit.media.push(m);
+    if (entry) credit(entry);
+    changed(before); select(m.id);
+  }
+
+  // ---- the studio's media (version 16): search the clips of the studio and of this phone, add one -----------------
+  async function addClip(lib, as) {
+    pause();
+    const s0 = S, mid = "s_" + lib; // the media id Claude's projects use too
+    ctx.say("⇩ מביא את הקליפ…");
+    let c = null, src = null;
+    try { c = await ctx.library.get(lib); } catch (e) { console.warn("library", lib, e); }
+    if (S !== s0) return;
+    if (!c?.blob) { ctx.say("הקליפ לא ירד. לבדוק את החיבור ולנסות שוב.", true); return; }
+    try { src = S.videos.get(mid) || (await loadVideo(mid, c.blob)); }
+    catch (e) { ctx.say(videoError(e), true); S?.videos.delete(mid); return; }
+    if (!src || S !== s0) return;
+    try {
+      if (!(await ctx.media.get(mid)))
+        await ctx.media.put({ id: mid, blob: c.blob, name: `${c.title || lib}.mp4`, type: c.type || "video/mp4", kind: "video",
+                              w: src.w, h: src.h, ms: Math.round(src.ms), at: Date.now() });
+    } catch (e) { console.error(e); ctx.say("לא הצלחתי לשמור את הקליפ בעריכה (אין מקום בטלפון?).", true); return; }
+    if (S !== s0) return;
+    ctx.say("");
+    // a clip Claude suggested stays pending: the user approves it in the editor, also when he adds it himself
+    const extra = { lib, ...(c.approved === false ? { approved: false } : {}) };
+    const entry = { title: c.title || lib, channel: c.channel, url: c.url, credit: c.credit, license: c.license, lib };
+    if (as === "pop") { addPop(mid, src, extra, entry); return; }
+    const t = Math.round(Math.min(S.tv, Math.max(0, S.dur - 500))), before = snap();
+    const b = { id: newId(), t, color: sceneAt(S.edit, t, stage).bg, fade: 0, vid: mid, vfrom: 0, layout: "full", vol: VOL, ...extra };
+    S.edit.bg.push(b);
+    credit(entry);
+    changed(before); select(b.id);
+  }
+  function libraryPanel(body) {
+    body.append(buttons("מהטלפון", [["📱 וידאו קופץ מקובץ", async () => {
+      pause();
+      const got = await pickVideo();
+      if (got && S) addPop(got.id, got.src);
+    }]]));
+    const q = el("input", "ed-word ed-search"), list = el("div", "ed-clips");
+    q.type = "search"; q.dir = "auto"; q.placeholder = "🔎 חיפוש: שם, ערוץ, קרדיט"; q.value = S.libQ;
+    const fill = () => {
+      list.replaceChildren();
+      const lib = S?.library;
+      if (!lib) { list.append(el("p", "ed-tip", "טוען את הקליפים…")); return; }
+      if (lib.error) list.append(el("p", "ed-warn", "⚠ " + lib.error));
+      else if (!lib.connected) list.append(el("p", "ed-tip", "הסטודיו לא מחובר (⚙ הגדרות ← 🔗 סטודיו): מוצגים רק קליפים שבטלפון."));
+      const words = S.libQ.toLowerCase().split(/\s+/).filter(Boolean);
+      const hits = lib.clips.filter((c) => {
+        const text = [c.title, c.channel, c.credit, c.url, c.lib].join(" ").toLowerCase();
+        return words.every((w) => text.includes(w));
+      });
+      if (!hits.length) list.append(el("p", "ed-tip", lib.clips.length ? "אין קליפ שמתאים לחיפוש."
+        : "אין עדיין קליפים. באפליקציית אלירן (שתף ← אלירן) או ב-🎬 סטודיו."));
+      for (const c of hits.slice(0, 40)) {
+        const row = el("div", "ed-clip");
+        row.dataset.lib = c.lib;
+        row.append(el("b", "", (c.approved === false ? "⏳ " : "") + (c.title || c.lib)),
+          el("span", "ed-tip", [c.credit || c.channel, c.ms ? fmtT(c.ms).replace(/\.\d$/, "") : "",
+            c.local ? "✓ בטלפון" : `בסטודיו${c.bytes ? ` ${(c.bytes / 1e6).toFixed(1)}MB` : ""}`].filter(Boolean).join(" · ")),
+          buttons("", [["▭ כרקע", () => addClip(c.lib, "bg")], ["⧉ קופץ", () => addClip(c.lib, "pop")]]));
+        list.append(row);
+      }
+    };
+    q.oninput = () => { S.libQ = q.value; fill(); };
+    body.append(q, list);
+    fill();
+    if (!S.library && !S.libraryJob) {
+      const s0 = S;
+      S.libraryJob = ctx.library.list().catch((e) => ({ clips: [], connected: true, error: String(e?.message || e) })).then((r) => {
+        if (S !== s0) return;
+        S.library = r; S.libraryJob = null;
+        if (S.sel === "library") sheet();
+      });
+    }
+  }
+
+  // ---- music (version 16, music.js) --------------------------------------------------------------------------------
+  function setMusic(track, from = null) {
+    const before = snap(), cur = S.edit.music;
+    S.edit.sources = S.edit.sources.filter((x) => !String(x.lib || "").startsWith("music:"));
+    S.edit.music = { track, vol: cur?.vol ?? MUSIC_VOL, duck: cur?.duck ?? MUSIC_DUCK };
+    if (from?.source) credit({ title: from.title, url: from.source, credit: from.credit, license: from.license, lib: "music:" + track });
+    changed(before); sheet();
+  }
+  function pickAudio() {
+    const inp = ui.pickAudio;
+    inp.value = "";
+    inp.onchange = async () => {
+      inp.onchange = null;
+      const f = inp.files?.[0], s0 = S;
+      if (!f || !S) return;
+      ctx.say("טוען מוזיקה…");
+      const ok = await audioOf(f, 48000);
+      if (S !== s0) return;
+      if (!ok) { ctx.say("לא הצלחתי לפתוח את הקובץ. לבחור MP3, M4A או WAV.", true); return; }
+      const id = newId();
+      try { await ctx.media.put({ id, blob: f, name: f.name.replace(/\.[^.]+$/, ""), type: f.type, kind: "audio", at: Date.now() }); }
+      catch (e) { console.error(e); ctx.say("לא הצלחתי לשמור את הקובץ (אין מקום בטלפון?).", true); return; }
+      if (S !== s0) return;
+      ctx.say("");
+      setMusic("media:" + id);
+    };
+    inp.click();
+  }
+  function musicPanel(body) {
+    const m = S.edit.music, tr = m && S.track?.id === m.track ? S.track : null;
+    body.append(el("p", "ed-tip", "רצועה אחת מתחת לכל הסרטון. היא יורדת כשאלירן מדבר. רק מוזיקה שמותר להשתמש בה ברשתות."));
+    if (!S.tracks) {
+      body.append(el("p", "ed-tip", "טוען את ספריית המוזיקה…"));
+      if (!S.tracksJob) {
+        const s0 = S;
+        S.tracksJob = ctx.tracks.list().catch((e) => { console.warn("tracks", e); return []; }).then((r) => {
+          if (S !== s0) return;
+          S.tracks = r; S.tracksJob = null;
+          if (S.sel === "music") sheet();
+        });
+      }
+    } else if (S.tracks.length) {
+      body.append(buttons("מהספרייה", S.tracks.map((t) => [`🎵 ${t.title || t.id}`, () => { pause(); setMusic(t.id, t); }, "", m?.track === t.id])));
+    } else body.append(el("p", "ed-tip", "אין עדיין רצועות בספריית המוזיקה של הסטודיו. אפשר לבחור קובץ מהטלפון."));
+    body.append(buttons("מהטלפון", [["📂 קובץ מוזיקה", () => { pause(); pickAudio(); }]]));
+    if (!m) return;
+    if (!tr) body.append(el("p", "ed-tip", "טוען את הרצועה…"));
+    else if (!tr.buf) body.append(el("p", "ed-warn", "⚠ המוזיקה לא נמצאה, והסרטון ייצא בלעדיה."),
+      buttons("", [["↻ נסה שוב", () => { S.trackId = null; loadTrack(); sheet(); }]]));
+    else body.append(el("p", "ed-tip", [`🎵 ${tr.title}`, fmtT(tr.ms).replace(/\.\d$/, ""), tr.credit,
+      tr.ms < outDur() ? "קצרה מהסרטון, ולכן חוזרת" : ""].filter(Boolean).join(" · ")));
+    body.append(
+      slider("עוצמה", 0, 100, 1, Math.round((m.vol ?? MUSIC_VOL) * 100), (v) => { m.vol = v / 100; }, ["🔇", "🔊"], (v) => `${v}%`),
+      chips("הנמכה כשמדברים", DUCKS, m.duck ?? MUSIC_DUCK, (v) => { m.duck = v; }),
+    );
+    if (tr?.buf && tr.ms > 2000) body.append(slider("מתחילה מ-", 0, Math.floor((tr.ms - 1000) / 1000) * 1000, 1000, m.from || 0,
+      (v) => { if (v) m.from = v; else delete m.from; }, null, (v) => fmtT(v).replace(/\.\d$/, "")));
+    body.append(buttons("", [["✕ בלי מוזיקה", () => {
+      const before = snap();
+      S.edit.music = null;
+      S.edit.sources = S.edit.sources.filter((x) => !String(x.lib || "").startsWith("music:"));
+      changed(before); sheet();
+    }, "danger"]]));
+  }
+  ui.addMusic.onclick = () => { if (!S || S.rendering) return; pause(); S.tracks = null; select("music"); };
+  ui.addLib.onclick = () => { if (!S || S.rendering) return; pause(); S.library = null; S.libQ = ""; select("library"); };
+
   // ---- texts and titles (version 10, text.js) --------------------------------------------------------------------
   // "+ טקסט": a title at the playhead, 3 s, typed in, at the top; the panel opens with the words selected, so typing
   // replaces them at once.
@@ -1148,7 +1381,7 @@ export function createEditor(ctx) {
       const r = ui.comp.getBoundingClientRect();
       const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
       // an image first, then the corner video (version 8); else the selected one of them goes on moving
-      const hitM = hitImage(S.edit, S.tv, fx, fy, S.bmp), hitV = !hitM && hitVideo(S.edit, S.tv, fx, fy, S.videos);
+      const hitM = hitImage(S.edit, S.tv, fx, fy, S.bmp, S.videos), hitV = !hitM && hitVideo(S.edit, S.tv, fx, fy, S.videos);
       const selM = S.edit.media.find((x) => x.id === S.sel) || S.edit.texts.find((x) => x.id === S.sel);
       const selV = !selM && S.sel && kindOf(S.sel) === "bg" && segAt(S.edit, S.tv).cur.id === S.sel && layoutOf(find(S.sel)) === "corner";
       let m = null, keys = null;
@@ -1223,6 +1456,7 @@ export function createEditor(ctx) {
     ui.rNote.textContent = (np ? `⏳ ${np === 1 ? "קליפ אחד עוד ממתין" : `${np} קליפים עוד ממתינים`} לאישור ולא ${np === 1 ? "ייכנס" : "ייכנסו"} לסרטון. ` : "") +
       (S.edit.cuts.length ? `הסרטון ${fmtT(outDur())} אחרי החיתוך. ` : "") +
       (S.buffer ? "" : "אין קול בהקלטה הזאת. ") +
+      (S.edit.music && S.track && !S.track.buf ? "⚠ המוזיקה לא נמצאה: הסרטון ייצא בלעדיה. " : "") +
       (S.buffer && can.audio !== "aac" ? (can.audio ? "הקול יישמר ב-Opus (אין כאן קידוד AAC). " : "אין כאן קידוד קול: הווידאו ייצא בלי קול. ") : "") +
       "הרנדר עובר פריים אחרי פריים, ולכן יוצא חלק גם בטלפון איטי. צריך להשאיר את הדף פתוח עד הסוף.";
   };
@@ -1259,8 +1493,10 @@ export function createEditor(ctx) {
     try { wake = await navigator.wakeLock?.request("screen"); } catch { /* not critical */ }
     const t0 = performance.now(), src = S.rec;
     try {
+      await loadTrack(); // a track still on its way from the studio
       const res = await renderTake({
         stage, pose: S.pose, edit: S.edit, take: S.data, voice: ctx.voiceSettings, bitmaps: S.bmp, videos: S.videos,
+        music: S.edit.music && S.track?.id === S.edit.music.track ? S.track.blob : null,
         opts: { ...opts, signal: job, onProgress: ({ frame, frames, fps }) => {
           ui.rFill.style.width = `${(100 * frame / frames).toFixed(1)}%`;
           const left = (frames - frame) / Math.max(0.1, fps) * 1000;

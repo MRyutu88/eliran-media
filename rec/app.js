@@ -3,20 +3,20 @@
 // (play, share, save, delete) -> "נגן מחדש" drives Eliran from the file, and can record that to a new video ->
 // "ערוך" opens the timeline editor on the take (editor.js), which renders the edit offline to an MP4 (render.js).
 // Text in Hebrew; values from files are set with textContent.
-import { createStage } from "./avatar.js?v=15";
-import { createTracker } from "./tracking.js?v=15";
-import { FaceRig } from "./mapping.js?v=15";
-import { startRecording, pickType, frameDrawn } from "./recorder.js?v=15";
-import { TakeWriter, readTake, createReplay, EXT } from "./take.js?v=15";
-import { createEditor } from "./editor.js?v=15";
-import { mediaIds } from "./layers.js?v=15";
-import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=15";
-import { createStudio } from "./studio.js?v=15";
-import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=15";
+import { createStage } from "./avatar.js?v=16";
+import { createTracker } from "./tracking.js?v=16";
+import { FaceRig } from "./mapping.js?v=16";
+import { startRecording, pickType, frameDrawn } from "./recorder.js?v=16";
+import { TakeWriter, readTake, createReplay, EXT } from "./take.js?v=16";
+import { createEditor } from "./editor.js?v=16";
+import { mediaIds } from "./layers.js?v=16";
+import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=16";
+import { createStudio } from "./studio.js?v=16";
+import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=16";
 
 // Must match <meta name="rec-version"> in index.html. A different value = the phone mixed cached files from two
 // versions: reload once with a fresh URL (index.html then comes fresh and asks for matching files).
-const REC_VERSION = "15";
+const REC_VERSION = "16";
 if (document.querySelector('meta[name="rec-version"]')?.content !== REC_VERSION) {
   const key = "rec-reload-" + REC_VERSION;
   if (!sessionStorage.getItem(key)) {
@@ -575,6 +575,9 @@ const editor = createEditor({
   getAudio: () => (actx ??= new AudioContext()),
   putTake, storeTake, openResult, say, bodySettings, voiceSettings, openSettings,
   media: { put: putMedia, get: getMedia },
+  // version 16: the studio's clips and music (studio.js, made further down: only called from the editor's panels)
+  library: { list: () => studio.libraryList(), get: (lib) => studio.libraryClip(lib) },
+  tracks: { list: () => studio.musicList(), get: (id) => studio.musicTrack(id) },
   onClose: (saved) => {
     gcMedia();
     if (media) keepAwake();

@@ -1,4 +1,4 @@
-// The studio on the phone (version 15, docs/studio.md "The studio repo"): the private GitHub repo eliran-studio is
+// The studio on the phone (version 16, docs/studio.md "The studio repo"): the private GitHub repo eliran-studio is
 // the mailbox between this page, the PC (scripts/studio_sync.py) and Claude. From here:
 //   - "📤 לסטודיו" on a take: inbox/<req>/ = take.eliperf + voice.<ext> + attached files + request.json (notes, links,
 //     markers, the take's edit, opId).
@@ -22,11 +22,14 @@
 //   - clips and projects come back into IndexedDB ("files" store, keys "studio:clip:<lib>", no database upgrade, and
 //     app.js gcMedia only drops "media:" keys). A project opens in the editor on its take: the clips it uses are
 //     copied into "media:<id>" entries first.
+//   - for the editor (version 16): "📚 מדיה" lists and downloads the clips (libraryList / libraryClip), "🎵 מוזיקה"
+//     the studio's music (musicList / musicTrack: music/library.json + music/<file> in the repo, pushed by the PC from
+//     brand/music/; a downloaded track is kept as "studio:music:<id>").
 // Git Data API only (blobs, trees, commits, refs): GitHub refuses blobs over ~40 MB, so a file over PART is stored as
 // <path>.000, .001, ... and joined when read (scripts/studio_sync.py does the same). The token (fine-grained, Contents
 // read/write on eliran-studio only) is kept in this browser's localStorage and goes only to api.github.com.
-import { readTake, EXT } from "./take.js?v=15";
-import { libClips } from "./edit.js?v=15";
+import { readTake, EXT } from "./take.js?v=16";
+import { libClips } from "./edit.js?v=16";
 
 const CFG_KEY = "eliran-studio", STATE_KEY = "eliran-studio-state";
 const REPO = "MRyutu88/eliran-studio", API = "https://api.github.com", PART = 32 * 2 ** 20;
@@ -162,10 +165,10 @@ export function createStudio(ctx) {
     sync: document.getElementById("st-sync"), close: document.getElementById("st-close"), btn: document.getElementById("studio-btn") };
   let cfg = loadCfg(), api = cfg.token ? makeApi(cfg) : null, state = loadState();
   const emptyRemote = () => ({ head: null, tree: null, requests: [], media: {}, projects: [], received: new Set(), transcripts: new Map(),
-    edits: new Map(), clouds: new Set(), wants: new Set(), config: {}, at: 0 });
+    edits: new Map(), clouds: new Set(), wants: new Set(), config: {}, music: [], at: 0 });
   let remote = emptyRemote();
   let clips = new Map(); // lib -> local clip record (without the blob)
-  let sending = null, busy = false, timer = null, lastErr = "", progress = null, viewing = null, viewUrl = null;
+  let sending = null, busy = false, inflight = null, timer = null, lastErr = "", progress = null, viewing = null, viewUrl = null;
   let arrived = null; // {ok, libs}: what came in by a share / the gallery, shown on top until "✓ הבנתי"
   const jsonCache = new Map(); // blob sha -> parsed JSON (immutable)
 
@@ -182,8 +185,11 @@ export function createStudio(ctx) {
   async function readJson(sha) { if (!jsonCache.has(sha)) jsonCache.set(sha, await api.json(sha)); return jsonCache.get(sha); }
 
   // -- sync: read the repo's state, fetch the clips this phone asked for
-  async function sync({ quiet = false } = {}) {
-    if (!api || busy) return;
+  function sync(o) { // one at a time; a second call waits for the one that runs
+    if (!api) return Promise.resolve();
+    return (inflight ??= doSync(o).finally(() => { inflight = null; }));
+  }
+  async function doSync({ quiet = false } = {}) {
     busy = true; paint();
     try {
       const head = await api.head();
@@ -191,7 +197,7 @@ export function createStudio(ctx) {
         const tree = await api.tree(head);
         const requests = [], media = {}, projects = [], received = new Set(), transcripts = new Map();
         const edits = new Map(), clouds = new Set(), wants = new Set(), mine = new Set(Object.values(state.sent).map((s) => s.req));
-        let config = {};
+        let config = {}, music = [];
         for (const [p, e] of Object.entries(tree)) {
           let m;
           if (/^requests\/[\w.-]+\.json$/.test(p)) requests.push(await readJson(e.sha));
@@ -203,10 +209,11 @@ export function createStudio(ctx) {
           else if ((m = /^inbox\/([\w.-]+)\/cloud\.json$/.exec(p))) clouds.add(m[1]);
           else if ((m = /^inbox\/([\w.-]+)\/want\.json$/.exec(p))) wants.add(m[1]);
           else if (p === "config.json") config = (await readJson(e.sha)) || {};
+          else if (p === "music/library.json") music = ((await readJson(e.sha))?.tracks || []).filter((x) => x?.id && x?.file);
         }
         requests.sort((a, b) => (b.at || 0) - (a.at || 0));
         projects.sort((a, b) => (b.updated || 0) - (a.updated || 0));
-        remote = { head: head.commit, tree, requests, media, projects, received, transcripts, edits, clouds, wants, config, at: Date.now() };
+        remote = { head: head.commit, tree, requests, media, projects, received, transcripts, edits, clouds, wants, config, music, at: Date.now() };
       } else remote.at = Date.now();
       lastErr = "";
       await loadClips();
@@ -252,6 +259,60 @@ export function createStudio(ctx) {
       w: info.repo?.w || 0, h: info.repo?.h || 0, at: Date.now() });
     progress = null;
     await loadClips();
+  }
+
+  // -- for the editor (version 16): the clips and the music, of the studio and of this phone
+  async function fresh() { // what is on this phone, and the repo's list if it was not read in the last minute
+    await loadClips();
+    if (api && (!remote.head || Date.now() - remote.at > POLL_MS)) await sync({ quiet: true });
+  }
+  async function libraryList() {
+    await fresh();
+    const libs = [...new Set([...clips.keys(), ...Object.keys(remote.media)])];
+    const list = libs.map((lib) => {
+      const info = remote.media[lib] || {}, c = clips.get(lib);
+      return { lib, title: c?.title || info.title || lib, channel: c?.channel || info.channel || "", credit: c?.credit || info.credit || "",
+        url: c?.url || info.url || "", ms: c?.ms || info.repo?.ms || Math.round((info.duration || 0) * 1000),
+        bytes: c?.bytes || info.repo?.bytes || 0, local: !!c, approved: c ? c.approved !== false : info.approved !== false,
+        at: c?.at || Date.parse(info.repo?.pushed || "") || 0 };
+    });
+    return { connected: !!api, error: api ? lastErr : "", clips: list.sort((a, b) => b.at - a.at) };
+  }
+  async function libraryClip(lib) {
+    let c = await getClip(lib);
+    if (!c?.blob) {
+      await fresh();
+      if (!remote.media[lib]) return null;
+      await fetchClip(lib);
+      c = await getClip(lib);
+    }
+    return c ? { ...c, license: c.license || remote.media[lib]?.license || "" } : null;
+  }
+  const trackKey = (id) => "studio:music:" + id;
+  async function localTracks() {
+    const keys = ((await ctx.idb("readonly", (s) => s.getAllKeys())) || []).filter((k) => typeof k === "string" && k.startsWith("studio:music:"));
+    const out = [];
+    for (const k of keys) { const t = await ctx.idb("readonly", (s) => s.get(k)); if (t) { const { blob, ...meta } = t; out.push(meta); } }
+    return out;
+  }
+  async function musicList() {
+    await fresh();
+    const here = await localTracks(), seen = new Set(remote.music.map((t) => t.id));
+    return [...remote.music, ...here.filter((t) => !seen.has(t.id))]
+      .map((t) => ({ id: t.id, title: t.title || t.id, credit: t.credit || "", license: t.license || "", source: t.source || "" }));
+  }
+  async function musicTrack(id) {
+    const here = await ctx.idb("readonly", (s) => s.get(trackKey(id)));
+    if (here?.blob) return here;
+    await fresh();
+    const t = remote.music.find((x) => x.id === id);
+    if (!t || !api) return null;
+    const type = /\.m4a$|\.mp4$/i.test(t.file) ? "audio/mp4" : /\.wav$/i.test(t.file) ? "audio/wav" : /\.ogg$/i.test(t.file) ? "audio/ogg" : "audio/mpeg";
+    const blob = await api.read(remote.tree, `music/${t.file}`, type);
+    if (!blob) return null;
+    const rec = { id, blob, title: t.title || id, credit: t.credit || "", license: t.license || "", source: t.source || "", at: Date.now() };
+    await ctx.idb("readwrite", (s) => s.put(rec, trackKey(id)));
+    return rec;
   }
 
   // -- sending a take
@@ -801,5 +862,5 @@ export function createStudio(ctx) {
   // the first check a few seconds after the page opens (not during the camera start)
   if (api) setTimeout(async () => { await loadClips().catch(() => {}); sync({ quiet: true }); }, 4000);
   window.__studio = { sync, open, close, received, editState, get remote() { return remote; }, get state() { return state; }, get clips() { return clips; }, get busy() { return busy; }, cfg: () => cfg };
-  return { open, close, sync, buildSettings, sent: (id) => state.sent[id] || null, loadClips, received };
+  return { open, close, sync, buildSettings, sent: (id) => state.sent[id] || null, loadClips, received, libraryList, libraryClip, musicList, musicTrack };
 }

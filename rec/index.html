@@ -168,7 +168,14 @@
              border-radius: 8px; padding: 6px 8px; min-width: 2.5em; }
   .ed-word:focus { outline: 2px solid var(--hot); }
   #ed-add2 { gap: 6px; }
-  #ed-add2 button { padding: 9px 2px; font-size: 14px; white-space: nowrap; }
+  #ed-add2 button { padding: 9px 1px; font-size: 13px; white-space: nowrap; }
+  /* version 16: the music strip only when there is music; the studio's clips in the "📚 מדיה" panel */
+  #ed-tl.has-music { height: 244px; }
+  #ed-tl:not(.has-music) .ed-names span.music { display: none; }
+  .ed-search { width: 100%; box-sizing: border-box; flex: none; }
+  .ed-clips { display: flex; flex-direction: column; gap: 6px; }
+  .ed-clip { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--line); padding-top: 6px; }
+  .ed-clip b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #ed-head { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; background: var(--raspberry); pointer-events: none; z-index: 3; }
   #ed-sheet { background: var(--card); border-radius: 12px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
               max-height: 34vh; overflow-y: auto; }
@@ -298,7 +305,7 @@
   <button id="ed-pending" hidden></button>
   <div id="ed-tl">
     <div id="ed-content"></div>
-    <div class="ed-names"><span>מצלמה</span><span>אפקטים</span><span>רקע</span><span>תמונות</span><span>טקסט</span><span>כתוביות</span><span>סמנים</span></div>
+    <div class="ed-names"><span>מצלמה</span><span>אפקטים</span><span>רקע</span><span>תמונות</span><span>טקסט</span><span>כתוביות</span><span>סמנים</span><span class="music">מוזיקה</span></div>
     <div id="ed-head"></div>
   </div>
   <div id="ed-add" class="row">
@@ -314,6 +321,9 @@
     <button id="ed-add-cut">✂ חיתוך</button>
     <button id="ed-add-subs">💬 כתוביות</button>
     <button id="ed-add-mark">📍 סמן</button>
+    <button id="ed-add-music">🎵 מוזיקה</button>
+    <button id="ed-add-lib">📚 מדיה</button>
+    <input id="ed-pick-audio" type="file" accept="audio/*" hidden>
   </div>
   <div id="ed-sheet" hidden>
     <div class="ed-sh-top">
@@ -385,7 +395,7 @@
 <!-- REC_VERSION: bump it here, in app.js and in every local import ("?v=") on each publish (docs/phone_recording.md,
      "Updates and the phone's cache"). GitHub Pages lets the phone cache each file for 10 minutes; mixed old/new files
      crashed the page on "טוען…" (25.11). -->
-<meta name="rec-version" content="15">
+<meta name="rec-version" content="16">
 <script>
   // Boot guard: if the page code fails to load or crashes before it starts, say so (with a fresh reload) instead of
   // "טוען…" forever.
@@ -408,6 +418,6 @@
     setTimeout(function () { fail("לקח יותר מדי זמן, אולי אין אינטרנט"); }, 40000);
   })();
 </script>
-<script type="module" src="app.js?v=15" onerror="__recBootFail('קובץ חסר')"></script>
+<script type="module" src="app.js?v=16" onerror="__recBootFail('קובץ חסר')"></script>
 </body>
 </html>

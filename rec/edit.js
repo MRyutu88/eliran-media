@@ -51,16 +51,21 @@
 //              style {font, color, hot, size, y, words}: font as for texts, color = the letters, hot = the word being
 //              spoken, size = font size as a fraction of the frame width, y = the line's center (0 top .. 1 bottom),
 //              words = max words per line. Missing keys = SUB_STYLE.
-//     music:   {track, vol, duck} | null   a music track under the video: track = a brand/music/library.json id
-//              (or "media:<id>" for a file of the user's), vol 0..1, duck 0..1 = how far it drops while someone talks.
+//     music:   {track, vol, duck, from?} | null   a music track under the whole video: track = a brand/music/library.json
+//              id (or "media:<id>" for a file of the user's), vol 0..1 (default 0.2), duck 0..1 = how far it drops while
+//              someone talks (default 0.65), from = ms into the track where it starts. Looped when short, faded in and
+//              out, and on the output clock (it does not jump at cuts). Used since page version 16 (music.js).
 //     sources: [{title, channel?, url, credit?, license?, lib?}]  credits for the caption, one per clip or page used.
 //     On a media item, a background change and the start segment (bg0lib, bg0approved):
 //     lib:      the Studio library id the clip came from (studio/library/<lib>/, docs/studio.md).
 //     approved: false = a clip Claude suggested that waits for the user's approval; the editor shows it as pending
 //              and the render leaves it out until it is approved. Absent or true = approved (the user's own clips).
 //              setClipApproval() approves or rejects by media id; withoutPending() is the edit the render uses.
+//     Since page version 16 a media item can be a pop-up video instead of an image: vid (media id, kind "video") in
+//     place of img, vfrom / vto (ms into the video: where it starts and ends), vol (0..1, default 0.5), the rest as for
+//     an image. After the video's end (or vto) its last frame stays, silent, until t + dur.
 // A new optional field = same version; a changed meaning = a new version (readers refuse newer versions).
-import { BG } from "./avatar.js?v=15";
+import { BG } from "./avatar.js?v=16";
 
 export const EDIT_VERSION = 2;
 export const SUB_STYLE = { font: "rubik", color: "#FFF6EE", hot: "#FFD23F", size: 0.075, y: 0.52, words: 4 };
@@ -134,7 +139,15 @@ export function validateEdit(e) {
   if (e.music) {
     if (typeof e.music.track !== "string" || !e.music.track) bad.push("music.track missing");
     for (const k of ["vol", "duck"]) if (e.music[k] !== undefined && !(num(e.music[k]) && e.music[k] >= 0 && e.music[k] <= 1)) bad.push(`music.${k} must be 0..1`);
+    if (e.music.from !== undefined && !(num(e.music.from) && e.music.from >= 0)) bad.push("music.from must be ms >= 0");
   }
+  (Array.isArray(e.media) ? e.media : []).forEach((m, i) => {
+    if (m?.vid === undefined) return;
+    if (typeof m.vid !== "string" || !m.vid) bad.push(`media[${i}].vid must be a media id`);
+    if (m.img !== undefined) bad.push(`media[${i}] has both img and vid`);
+    if (!num(m.dur) || m.dur <= 0) bad.push(`media[${i}].dur missing`);
+    if (m.vto !== undefined && !(num(m.vto) && m.vto > (m.vfrom || 0))) bad.push(`media[${i}].vto must be after vfrom`);
+  });
   list("sources").forEach((s, i) => { if (typeof s?.url !== "string" || !s.url) bad.push(`sources[${i}].url missing`); });
   for (const c of libClips(e)) {
     if (c.approved !== undefined && typeof c.approved !== "boolean") bad.push(`${c.where}.approved must be true/false`);

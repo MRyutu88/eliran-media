@@ -95,6 +95,22 @@ export class VideoSource {
     this.target = -1;
   }
 
+  // Another reader of the same file with its own decoder (version 16): a pop-up shows the clip at its own time, also
+  // while the same clip is the background. Made once per key (the item's id); release() frees the decoders not in use.
+  clone(key) {
+    this.clones ??= new Map();
+    let c = this.clones.get(key);
+    if (!c) {
+      c = new VideoSource();
+      for (const k of ["blob", "cfg", "samples", "pres", "rot", "w", "h", "ms", "fps", "codec", "audio", "big", "hdr"]) c[k] = this[k];
+      this.clones.set(key, c);
+    }
+    return c;
+  }
+  release(keep) {
+    for (const [key, c] of this.clones || []) if (!keep.has(key) && !c.busy && (c.dec || c.cur)) c.close();
+  }
+
   // the index in presentation order of the frame shown at ms (frozen on the last one after the end)
   presAt(ms) {
     const p = this.pres;
@@ -204,6 +220,7 @@ export class VideoSource {
   }
 
   close() {
+    for (const c of this.clones?.values() || []) c.close();
     try { if (this.dec && this.dec.state !== "closed") this.dec.close(); } catch { /* closed */ }
     for (const f of this.out) f.close();
     this.cur?.close();

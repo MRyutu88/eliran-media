@@ -4,20 +4,22 @@
 // into MP4 with mp4-muxer. Nothing depends on how fast the phone is: a slow phone takes longer, the file is the same.
 // Each frame is composed in 2D (layers.js): background color/image/video, images behind, Eliran, images in front.
 // A background video (version 8, video.js) gives the exact frame of each output frame (the render waits for it), and
-// its sound is mixed with the voice (layers.js mixAudio, the same mix the editor plays).
+// its sound is mixed with the voice (layers.js mixAudio, the same mix the editor plays). Since version 16 pop-up videos
+// work the same way, and the music strip is added after the cuts, ducked under the voice (music.js).
 // Hat physics (spring bones) run on a fixed 1/60 s step from a settled start, so two renders give the same frames.
 // Since version 13 (docs/phone_recording.md, "Cuts, markers and subtitles"): the video is the output, the take minus
 // the edit's cuts (frame f = output time f/fps -> take time outToTake), the sound is cut the same way (cuts.js), clips
 // that wait for approval are left out (edit.js withoutPending), subtitles are drawn (subs.js), and the MP4 is written
 // as Blob parts (moov at the end) instead of one ArrayBuffer, so a 5-minute take does not hold the file in memory.
 import { Muxer, StreamTarget } from "mp4-muxer";
-import { sceneAt, applyScene, outToTake, outLength, withoutPending } from "./edit.js?v=15";
-import { cutBuffer } from "./cuts.js?v=15";
-import { subPages } from "./subs.js?v=15";
-import { processVoice } from "./voice.js?v=15";
-import { composite, mixAudio, videoNeeds } from "./layers.js?v=15";
-import { audioOf } from "./video.js?v=15";
-import { loadFonts } from "./text.js?v=15";
+import { sceneAt, applyScene, outToTake, outLength, withoutPending } from "./edit.js?v=16";
+import { cutBuffer } from "./cuts.js?v=16";
+import { subPages } from "./subs.js?v=16";
+import { processVoice } from "./voice.js?v=16";
+import { composite, mixAudio, videoNeeds, sourceFor, releaseIdle } from "./layers.js?v=16";
+import { addMusic, duckRanges } from "./music.js?v=16";
+import { audioOf } from "./video.js?v=16";
+import { loadFonts } from "./text.js?v=16";
 
 const PHYS_DT = 1 / 60, SETTLE = 90; // physics step; steps at the start pose before frame 0 so the hat is at rest
 const CUT_SETTLE = 30; // at a cut (version 13) the hat starts again from rest and settles at the new pose
@@ -54,9 +56,10 @@ export async function support() {
 
 // voice = voice.js settings (the sound is processed at render time from the raw mic in the performance file)
 // bitmaps = the edit's decoded images (layers.js, Map id -> ImageBitmap); videos = Map id -> VideoSource (video.js)
+// music = the Blob of edit.music's track (null = no music, or the file is missing)
 // opts: {size: "720"|"1080", fps: 30|60, ss: 1|2, onProgress({frame, frames, fps}), signal: {cancel}}
 // -> {blob (video/mp4), ms, frames, fps, w, h, codec, audio}
-export async function renderTake({ stage, pose, edit: draft, take, opts, voice, bitmaps, videos }) {
+export async function renderTake({ stage, pose, edit: draft, take, opts, voice, bitmaps, videos, music = null }) {
   const [w, h] = SIZES[opts.size] || SIZES["720"], fps = opts.fps || 30, ss = opts.ss || 1;
   const edit = withoutPending(draft); // pending clips (approved: false) never go into the video
   const takeMs = take.header.durationMs, durationMs = outLength(edit, takeMs);
@@ -81,7 +84,9 @@ export async function renderTake({ stage, pose, edit: draft, take, opts, voice, 
     const sr = vbuf?.sampleRate || 48000, sounds = new Map();
     for (const [id, src] of videos || []) if (src?.audio && src.blob) sounds.set(id, await audioOf(src.blob, sr));
     const mix = mixAudio({ voice: vbuf, voiceStart: take.header.audio?.startMs ?? 0, edit, sounds, lengthMs: takeMs, sampleRate: sr });
-    const buf = cutBuffer(mix, edit, takeMs); // the output's sound: the cut parts out, a 6 ms fade at each join
+    let buf = cutBuffer(mix, edit, takeMs); // the output's sound: the cut parts out, a 6 ms fade at each join
+    const track = edit.music && music ? await audioOf(music, sr) : null;
+    if (track) buf = addMusic(buf, track, edit.music, duckRanges(vbuf, take.header.audio?.startMs ?? 0, edit), durationMs);
     const acfg = buf && await pickAudioConfig(buf.sampleRate, buf.numberOfChannels);
     if (acfg) audio = { buf, ...acfg };
   } catch (e) { console.warn("render audio", e); }
@@ -132,7 +137,9 @@ export async function renderTake({ stage, pose, edit: draft, take, opts, voice, 
         vrm.humanoid.update(); vrm.expressionManager?.update(); vrm.nodeConstraintManager?.update();
       }
       stage.renderer.render(stage.scene, stage.camera);
-      for (const n of videoNeeds(edit, t)) { const v = videos?.get(n.vid); if (v) await v.frameAt(n.ms); } // exact frames
+      const needs = videoNeeds(edit, t);
+      releaseIdle(videos, needs);
+      for (const n of needs) { const v = sourceFor(videos, n); if (v) await v.frameAt(n.ms); } // exact frames
       composite(g, w, h, edit, t, gl, bitmaps, { pages }, videos); // ss = 2: Eliran scaled down, each output pixel = 2x2 rendered pixels
       window.__rec?.probeRender?.(f, g); // local tests only: read the composed frame before encoding
       const frame = new VideoFrame(out, { timestamp: Math.round(f * 1e6 / fps), duration: Math.round(1e6 / fps) });
@@ -149,6 +156,7 @@ export async function renderTake({ stage, pose, edit: draft, take, opts, voice, 
     if (audio) await encodeAudio(audio, 0, frames * 1000 / fps, muxer); // the cut mix is on the output clock
     muxer.finalize();
     const blob = await sink.blob("video/mp4");
+    releaseIdle(videos, []);
     return { blob, ms: frames * 1000 / fps, frames, fps, w, h, codec: vcfg.codec, audio: audio?.mux ?? null };
   } finally {
     try { venc.close(); } catch { /* closed */ }

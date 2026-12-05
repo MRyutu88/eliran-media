@@ -2,7 +2,7 @@
 // (edit.js) leave take ranges out of the output. This file finds the silences in Eliran's voice ("🔇 הסר שתיקות",
 // all in the browser, no PC) and makes the output's sound: the take-clock mix with the cut parts taken out and a short
 // fade at every join. Plain functions on Float32Arrays, so Node tests can run them (tests/studio/edit_format.mjs).
-import { keptRanges } from "./edit.js?v=15";
+import { keptRanges } from "./edit.js?v=16";
 
 // How eager "הסר שתיקות" is: the shortest pause that is cut, and how much quiet is left on each side of it.
 export const SILENCE = {
@@ -17,18 +17,9 @@ const WIN_MS = 20;
 // at the very start and end). Quiet = 30 dB under the loud speech (the 90th percentile of the 20 ms windows that are
 // above -60 dBFS), and never above -55 dBFS when the take is very quiet; nothing when there is no speech at all.
 export function findSilences(samples, sr, { minMs = 700, padMs = 150 } = {}) {
-  const win = Math.max(1, Math.round(sr * WIN_MS / 1000)), n = Math.floor(samples.length / win);
-  if (!n) return [];
-  const db = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    let s = 0;
-    for (let k = i * win, e = k + win; k < e; k++) s += samples[k] * samples[k];
-    db[i] = 10 * Math.log10(s / win + 1e-12);
-  }
-  const loud = [...db].filter((x) => x > -60).sort((a, b) => a - b);
-  if (loud.length < 5) return []; // no speech: nothing to cut
-  const p90 = loud[Math.floor(loud.length * 0.9)];
-  const thr = Math.min(-30, Math.max(p90 - 30, -55));
+  const lv = levels(samples, sr);
+  if (!lv) return []; // no speech: nothing to cut
+  const { db, thr } = lv, n = db.length;
   const out = [];
   let i = 0;
   while (i < n) {
@@ -44,6 +35,37 @@ export function findSilences(samples, sr, { minMs = 700, padMs = 150 } = {}) {
     i = j;
   }
   return out;
+}
+
+// The loudness of each 20 ms window and the level under which it counts as quiet; null when there is no speech.
+function levels(samples, sr) {
+  const win = Math.max(1, Math.round(sr * WIN_MS / 1000)), n = Math.floor(samples.length / win);
+  if (!n) return null;
+  const db = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let s = 0;
+    for (let k = i * win, e = k + win; k < e; k++) s += samples[k] * samples[k];
+    db[i] = 10 * Math.log10(s / win + 1e-12);
+  }
+  const loud = [...db].filter((x) => x > -60).sort((a, b) => a - b);
+  if (loud.length < 5) return null;
+  const p90 = loud[Math.floor(loud.length * 0.9)];
+  return { db, thr: Math.min(-30, Math.max(p90 - 30, -55)) };
+}
+
+// Where someone speaks (version 16, the music ducks there): [{from, to}] ms from the first sample, pauses shorter than
+// gapMs joined. Nothing when there is no speech.
+export function voiceRanges(samples, sr, gapMs = 700) {
+  const lv = levels(samples, sr);
+  if (!lv) return [];
+  const out = [];
+  lv.db.forEach((x, i) => {
+    if (x < lv.thr) return;
+    const from = i * WIN_MS, last = out[out.length - 1];
+    if (last && from - last.to < gapMs) last.to = from + WIN_MS;
+    else out.push({ from, to: from + WIN_MS });
+  });
+  return out.filter((r) => r.to - r.from >= 60); // a single click is not speech
 }
 
 // The speech ranges (the complement of the silences inside [0, totalMs]) -> [{from, to}].
