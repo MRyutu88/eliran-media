@@ -1,4 +1,4 @@
-// The studio on the phone (version 14, docs/studio.md "The studio repo"): the private GitHub repo eliran-studio is
+// The studio on the phone (version 15, docs/studio.md "The studio repo"): the private GitHub repo eliran-studio is
 // the mailbox between this page, the PC (scripts/studio_sync.py) and Claude. From here:
 //   - "📤 לסטודיו" on a take: inbox/<req>/ = take.eliperf + voice.<ext> + attached files + request.json (notes, links,
 //     markers, the take's edit, opId).
@@ -15,13 +15,18 @@
 //     shown on the sent take, and the project comes back like any other. With the PC off: "☁ ערוך בענן" writes
 //     inbox/<req>/cloud.json (a cloud routine fires on that push; only when config.json says cloudEdit) or
 //     "🤖 פתח בקלוד" copies a sentence and opens claude.ai/code.
+//   - the phone's clips go with the take (version 15): the send card's "🎬 קליפים מהטלפון" (preselected: a clip of a
+//     marker's link, of the card's links or notes, or one the take's edit uses) are pushed to media/<lib>/ like the
+//     Android app does (clip.<ext> + info.json, skipped when already there) and listed in request.json "clips", so the
+//     PC or the cloud edits with them and never downloads them again (YouTube is blocked in the cloud).
 //   - clips and projects come back into IndexedDB ("files" store, keys "studio:clip:<lib>", no database upgrade, and
 //     app.js gcMedia only drops "media:" keys). A project opens in the editor on its take: the clips it uses are
 //     copied into "media:<id>" entries first.
 // Git Data API only (blobs, trees, commits, refs): GitHub refuses blobs over ~40 MB, so a file over PART is stored as
 // <path>.000, .001, ... and joined when read (scripts/studio_sync.py does the same). The token (fine-grained, Contents
 // read/write on eliran-studio only) is kept in this browser's localStorage and goes only to api.github.com.
-import { readTake, EXT } from "./take.js?v=14";
+import { readTake, EXT } from "./take.js?v=15";
+import { libClips } from "./edit.js?v=15";
 
 const CFG_KEY = "eliran-studio", STATE_KEY = "eliran-studio-state";
 const REPO = "MRyutu88/eliran-studio", API = "https://api.github.com", PART = 32 * 2 ** 20;
@@ -250,7 +255,7 @@ export function createStudio(ctx) {
   }
 
   // -- sending a take
-  async function sendTake(t, { notes, links, withEdit, files, want = null }) {
+  async function sendTake(t, { notes, links, withEdit, files, want = null, clips: libs = [] }) {
     const req = newId("i"), items = [{ name: `take.${EXT}`, blob: t.perf, type: "application/octet-stream" }];
     let audioStartMs = null; // where the voice starts on the take clock (the PC shifts the transcript by it)
     try {
@@ -262,17 +267,28 @@ export function createStudio(ctx) {
       }
     } catch (e) { console.warn("voice", e); }
     files.forEach((f, i) => items.push({ name: `files/${i}-${safeName(f.name)}`, blob: f, type: f.type || "application/octet-stream", orig: f.name }));
-    const total = items.reduce((a, x) => a + x.blob.size, 0);
+    const up = []; // the phone's clips that are not in the studio yet
+    for (const lib of libs) if (!remote.media[lib]) { const c = await getClip(lib); if (c?.blob) up.push(c); }
+    const total = [...items, ...up].reduce((a, x) => a + x.blob.size, 0);
     let done = 0;
-    progress = { text: "📤 שולח…", done: 0, total }; paint();
-    const changes = {};
-    for (const it of items) Object.assign(changes, await api.write(`inbox/${req}/${it.name}`, it.blob, (n) => { done += n; progress = { ...progress, done }; paintProgress(); }));
+    const onBytes = (n) => { done += n; progress = { ...progress, done }; paintProgress(); };
+    progress = { text: up.length ? "📤 שולח את ההקלטה והקליפים…" : "📤 שולח…", done: 0, total }; paint();
+    const changes = {}, pushed = {};
+    for (const it of items) Object.assign(changes, await api.write(`inbox/${req}/${it.name}`, it.blob, onBytes));
+    for (const c of up) {
+      const name = `clip.${/webm/.test(c.type) ? "webm" : /quicktime/.test(c.type) ? "mov" : "mp4"}`;
+      Object.assign(changes, await api.write(`media/${c.lib}/${name}`, c.blob, onBytes));
+      pushed[c.lib] = clipInfo(c, name);
+      changes[`media/${c.lib}/info.json`] = await api.putBlob(new Blob([JSON.stringify(pushed[c.lib], null, 1)], { type: "application/json" }));
+    }
     const meta = { format: "eliran-studio-inbox", version: 1, id: req, kind: "take", by: "phone", at: Date.now(),
       take: { id: t.id, name: t.name, ms: t.ms, at: t.at, videoType: t.videoType, dets: t.dets, audioStartMs }, opId: t.opId || null,
       notes, links, markers: t.edit?.markers || [], edit: withEdit && t.edit ? t.edit : null, ...(want ? { want } : {}),
+      ...(libs.length ? { clips: libs } : {}),
       files: items.map((x) => ({ name: x.name, bytes: x.blob.size, type: x.type, ...(x.orig ? { orig: x.orig } : {}) })) };
     changes[`inbox/${req}/request.json`] = await api.putBlob(new Blob([JSON.stringify(meta, null, 1)], { type: "application/json" }));
-    await api.commit(changes, `phone: take "${t.name}"`);
+    await api.commit(changes, `phone: take "${t.name}"` + (up.length ? ` + ${up.length} clip(s)` : ""));
+    Object.assign(remote.media, pushed);
     state.sent[t.id] = { req, at: Date.now(), name: t.name, ...(want ? { want, asked: Date.now() } : {}) };
     saveState();
     progress = null;
@@ -450,6 +466,29 @@ export function createStudio(ctx) {
     return { lib: "phone_" + now.toString(36) + Math.random().toString(36).slice(2, 6), blob: f, type: f.type || "video/mp4",
       title: (f.name || "קליפ").replace(/\.[^.]+$/, "").slice(0, 200), channel: "", credit: "", url: "", approved: true, ms: 0, w: 0, h: 0, at: now, from: "gallery" };
   }
+  // media/<lib>/info.json for a clip this phone pushes (the Android app's layout, Studio.kt pushClip)
+  function clipInfo(c, name) {
+    return { id: c.lib, title: c.title || c.lib, channel: c.channel || "", url: c.url || "", credit: c.credit || "",
+      license: c.license || "", section: c.section || null, duration: c.ms ? c.ms / 1000 : null, width: c.w || null,
+      height: c.h || null, approved: c.approved !== false, from: c.from || "phone",
+      repo: { clip: name, bytes: c.blob.size, w: c.w || 0, h: c.h || 0, ms: c.ms || 0, pushed: new Date().toISOString().slice(0, 19) + "Z" } };
+  }
+  // the library id prefix of a link, as scripts/studio_edit.py video_key: yt_<id> (YouTube), vm_<id> (Vimeo)
+  function videoKey(url) {
+    const y = /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/)|youtu\.be\/)([\w-]{11})/.exec(url || "");
+    if (y) return "yt_" + y[1];
+    const v = /vimeo\.com\/(?:video\/)?(\d+)/.exec(url || "");
+    return v ? "vm_" + v[1] : null;
+  }
+  // the phone's clips that belong to a take: one of a link it gives (a marker, the card's links or notes), or one its
+  // edit already uses (a project opened before)
+  function clipsFor(t, f) {
+    const urls = [...(t.edit?.markers || []).map((m) => m.link), ...f.links.split(/\s+/), ...(f.notes.match(/https?:\/\/\S+/g) || [])];
+    const keys = new Set(urls.map(videoKey).filter(Boolean));
+    const used = new Set(t.edit && f.withEdit ? libClips(t.edit).map((x) => x.lib).filter(Boolean) : []);
+    const ofKey = (c) => keys.has(videoKey(c.url)) || [...keys].some((k) => c.lib === k || c.lib.startsWith(k + "_"));
+    return [...clips.values()].filter((c) => used.has(c.lib) || ofKey(c)).map((c) => c.lib);
+  }
   // ms/w/h from the video itself, for clips that came without them
   function withSize(rec) {
     if (rec.ms && rec.w) return Promise.resolve(rec);
@@ -476,7 +515,7 @@ export function createStudio(ctx) {
 
   function paintSend() {
     const t = sending;
-    sendForm ??= { notes: "", links: "", files: [], withEdit: !!t.edit };
+    sendForm ??= { notes: "", links: "", files: [], withEdit: !!t.edit, clips: null }; // clips null = chosen by clipsFor
     const f = sendForm;
     const c = card(`📤 לשלוח לסטודיו: ${t.name}`, iso([fmt(t.ms), `${mb(t.perf.size)} ביצוע`, t.edit ? "יש עריכה" : ""]));
     const notes = field("textarea", f, "notes", { rows: 3, placeholder: "מה לעשות עם ההקלטה? (הערות ל-Claude, לא חובה)" });
@@ -492,9 +531,35 @@ export function createStudio(ctx) {
       eb.setAttribute("aria-pressed", String(f.withEdit));
       row.append(eb);
     }
+    // version 15: the phone's clips go with the take (the cloud cannot download YouTube; the PC need not download again)
+    const chosen = () => f.clips ?? clipsFor(t, f);
+    const crow = mk("div", "chips st-clips");
+    const marks = () => { // in place, never a repaint: a repaint on blur would swallow the tap on "send"
+      const on = chosen();
+      for (const b of crow.querySelectorAll("button")) {
+        const c = clips.get(b.dataset.lib), yes = on.includes(c.lib);
+        b.textContent = `${yes ? "✓ " : ""}${c.title || c.lib} · ${remote.media[c.lib] ? "כבר בסטודיו" : mb(c.bytes || 0)}`;
+        b.setAttribute("aria-pressed", String(yes));
+      }
+    };
+    if (clips.size) {
+      crow.append(mk("span", "st-hint", "🎬 קליפים מהטלפון:"));
+      for (const c of clips.values()) {
+        const b = button("", () => {
+          const now = chosen();
+          f.clips = now.includes(c.lib) ? now.filter((x) => x !== c.lib) : [...now, c.lib];
+          marks();
+        });
+        b.dataset.lib = c.lib;
+        crow.append(b);
+      }
+      marks();
+      links.addEventListener("input", () => f.clips === null && marks()); // a pasted link chooses its clip
+      notes.addEventListener("input", () => f.clips === null && marks());
+    }
     const go = (want) => async () => {
       const list = f.links.split(/\s+/).map((x) => x.trim()).filter((x) => /^https?:\/\//.test(x));
-      await sendTake(t, { notes: f.notes.trim(), links: list, withEdit: f.withEdit, files: f.files, want });
+      await sendTake(t, { notes: f.notes.trim(), links: list, withEdit: f.withEdit, files: f.files, want, clips: chosen() });
       sending = null; sendForm = null;
       ctx.say?.(want ? "✓ נשלח. כשהמחשב דלוק הוא מכין הכל ו-Claude עורך; הפרויקט יחזור לכאן." : "✓ נשלח לסטודיו. המחשב יאסוף את זה כשהוא דלוק.");
       setTimeout(() => ctx.say?.(""), 4500);
@@ -507,7 +572,7 @@ export function createStudio(ctx) {
     send.onclick = run(send, go(null));
     const actions = mk("div", "chips");
     actions.append(edit, send, button("ביטול", () => { sending = null; sendForm = null; paint(); }));
-    c.append(notes, links, row, files, fileNote, actions,
+    c.append(notes, links, row, crow, files, fileNote, actions,
       mk("p", "st-hint", "✨ ערוך לי: המחשב מתמלל, חותך שתיקות ומוריד את הקישורים שבסמנים, ו-Claude עורך: חיתוך טעויות, קליפים בסמנים, כותרת, כתוביות. קליפים ש-Claude מצא בעצמו ממתינים לאישור שלך. הדעה תמיד שלך."));
   }
 

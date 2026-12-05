@@ -8,20 +8,20 @@
 // (O() / T() convert). Playback plays the output (the cut sound, cuts.js). Clips Claude suggested (approved: false)
 // show "⏳" until the user approves or rejects them; the render leaves them out.
 // Text in Hebrew; values from the take are set with textContent.
-import { readTake, PoseTrack } from "./take.js?v=14";
-import { FaceRig } from "./mapping.js?v=14";
-import { BG } from "./avatar.js?v=14";
+import { readTake, PoseTrack } from "./take.js?v=15";
+import { FaceRig } from "./mapping.js?v=15";
+import { BG } from "./avatar.js?v=15";
 import { newEdit, checkEdit, newId, sceneAt, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS, takeToOut, outToTake, outLength,
-         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval } from "./edit.js?v=14";
-import { cutBuffer, silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=14";
-import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=14";
-import { renderTake, support, SIZES } from "./render.js?v=14";
-import { BodyRig } from "./body.js?v=14";
-import { processVoice, voiceKey } from "./voice.js?v=14";
+         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval } from "./edit.js?v=15";
+import { cutBuffer, silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=15";
+import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=15";
+import { renderTake, support, SIZES } from "./render.js?v=15";
+import { BodyRig } from "./body.js?v=15";
+import { processVoice, voiceKey } from "./voice.js?v=15";
 import { composite, decode, mediaIds, hitImage, hitVideo, shownAt, segAt, videoNeeds, mixAudio, soundKey, layoutOf,
-         SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS } from "./layers.js?v=14";
-import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS } from "./text.js?v=14";
-import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=14";
+         SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS } from "./layers.js?v=15";
+import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS } from "./text.js?v=15";
+import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=15";
 
 const $ = (id) => document.getElementById(id);
 const fmtT = (ms) => {

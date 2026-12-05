@@ -7,10 +7,10 @@
 // the caller has set to the right time first (videoNeeds: the editor asks without waiting, the render waits).
 // Layouts per segment: "full" (the video on the whole frame, Eliran over it), "split" (video in the top half, Eliran in
 // the bottom half on the segment color), "corner" (a small window in front of Eliran, dragged like an image).
-import { BG } from "./avatar.js?v=14";
-import { drawVideo } from "./video.js?v=14";
-import { textCanvas, charCount, REF } from "./text.js?v=14";
-import { drawSubs } from "./subs.js?v=14";
+import { BG } from "./avatar.js?v=15";
+import { drawVideo } from "./video.js?v=15";
+import { textCanvas, charCount, REF } from "./text.js?v=15";
+import { drawSubs } from "./subs.js?v=15";
 
 export const MAX_SIDE = 2048; // decode size cap: enough for 1080x1920 with the slow zoom, small enough for a phone
 export const ANIMS = { pop: "צץ", slide: "החלקה", fade: "הופעה", cut: "חיתוך" };

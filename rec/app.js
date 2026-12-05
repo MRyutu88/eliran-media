@@ -3,20 +3,20 @@
 // (play, share, save, delete) -> "נגן מחדש" drives Eliran from the file, and can record that to a new video ->
 // "ערוך" opens the timeline editor on the take (editor.js), which renders the edit offline to an MP4 (render.js).
 // Text in Hebrew; values from files are set with textContent.
-import { createStage } from "./avatar.js?v=14";
-import { createTracker } from "./tracking.js?v=14";
-import { FaceRig } from "./mapping.js?v=14";
-import { startRecording, pickType, frameDrawn } from "./recorder.js?v=14";
-import { TakeWriter, readTake, createReplay, EXT } from "./take.js?v=14";
-import { createEditor } from "./editor.js?v=14";
-import { mediaIds } from "./layers.js?v=14";
-import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=14";
-import { createStudio } from "./studio.js?v=14";
-import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=14";
+import { createStage } from "./avatar.js?v=15";
+import { createTracker } from "./tracking.js?v=15";
+import { FaceRig } from "./mapping.js?v=15";
+import { startRecording, pickType, frameDrawn } from "./recorder.js?v=15";
+import { TakeWriter, readTake, createReplay, EXT } from "./take.js?v=15";
+import { createEditor } from "./editor.js?v=15";
+import { mediaIds } from "./layers.js?v=15";
+import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=15";
+import { createStudio } from "./studio.js?v=15";
+import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=15";
 
 // Must match <meta name="rec-version"> in index.html. A different value = the phone mixed cached files from two
 // versions: reload once with a fresh URL (index.html then comes fresh and asks for matching files).
-const REC_VERSION = "14";
+const REC_VERSION = "15";
 if (document.querySelector('meta[name="rec-version"]')?.content !== REC_VERSION) {
   const key = "rec-reload-" + REC_VERSION;
   if (!sessionStorage.getItem(key)) {
