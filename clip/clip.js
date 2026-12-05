@@ -1,20 +1,28 @@
 // The clip page (docs/news/device_video.md): the post's design (the "kit" the Newsroom captured, capture.js captureKit)
-// + a clip from this device -> a 9:16 MP4, here in the browser.
-// The link: #g=<geometry JSON>&n=<file name>&c=<caption>&d=<WebP, base64url>. The picture holds the frame (1080x1920,
-// transparent where the clip shows) and under it Eliran alone. Each frame = the clip, the frame over it, Eliran on top.
+// + a clip from this device -> an MP4 (4:5 or 9:16), here in the browser.
+// The link: #g=<geometry JSON>&n=<file name>&c=<caption>&d=<WebP, base64url>. The picture holds the frame
+// (transparent where the clip shows), under it what stands in front of Eliran, and under that Eliran alone. Each frame = the
+// clip, the frame, Eliran, and what is in front of him.
 import { Muxer, ArrayBufferTarget } from "mp4-muxer";
 import { VideoSource, drawVideo, audioOf } from "../rec/video.js";  // the recording page's exact-frame reader
 
 const $ = id => document.getElementById(id), q = new URLSearchParams(location.hash.slice(1));
-const W = 1080, H = 1920, FPS = 30, MAX_LEN = 30, DEF_LEN = 15, MAX_MIN = 10, MAX_MB = 400;
+const W = 1080, FPS = 30, MAX_LEN = 30, DEF_LEN = 15, MAX_MIN = 10, MAX_MB = 400;
 const name = (q.get("n") || "eliran").replace(/[^\w.-]+/g, "_").slice(0, 60) + ".mp4", caption = q.get("c") || "";
 const say = (t, bad) => { $("msg").textContent = t; $("msg").className = bad ? "bad" : ""; };
 const show = part => { for (const id of ["pick", "edit", "work", "done"]) $(id).hidden = id !== part; $("result").hidden = part !== "done"; $("view").hidden = part === "done"; };
-const st = { file: null, start: 0, len: DEF_LEN, zoom: 1, x: .5, y: .35, crop: [0, 0, 0, 0], dur: 0, busy: false, out: null };  // x, y: which part of the clip shows; crop: black bars (left, top, right, bottom, as parts of the clip)
-let kit = null, geo = null;
+const st = { file: null, start: 0, len: DEF_LEN, zoom: 1, x: .5, y: .35, crop: [0, 0, 0, 0], dur: 0, busy: false, out: null, bob: 1, sway: 1, speed: 1 };  // bob, sway, speed: Eliran's motion (1 = the usual); x, y: which part of the clip shows; crop: black bars (left, top, right, bottom, as parts of the clip)
+let kit = null, geo = null, H = 1920;
 const clip = Object.assign(document.createElement("video"), { playsInline: true, preload: "auto" });
 
 /* ---------- Drawing one frame ---------- */
+// The design's parts, each a picture of its own (drawn out of one picture, a part's edge would show a line of the next one)
+async function parts(b) {
+  const all = await createImageBitmap(b), [, , ew, eh] = geo.el, two = !!geo.size;  // a design from before 05.12 has nothing in front of Eliran
+  const [frame, front, eliran] = await Promise.all([createImageBitmap(all, 0, 0, W, H), two && createImageBitmap(all, 0, H, W, H), createImageBitmap(all, 0, two ? 2 * H : H, ew, eh)]);
+  all.close();
+  return { frame, front, eliran };
+}
 // The clip's place: it fills geo.clip without its black bars. {w, h} = the shown part, s = its scale
 function fit(cw, ch) {
   const [, , w, h] = geo.clip, [l, t, r, b] = st.crop, pw = cw * (1 - l - r), ph = ch * (1 - t - b), s = Math.max(w / pw, h / ph) * st.zoom;
@@ -27,13 +35,15 @@ function draw(g, t, cw, ch, paint) {
   if (cw) { g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
     const f = fit(cw, ch);
     paint(g, x + (w - f.w) * st.x - st.crop[0] * cw * f.s, y + (h - f.h) * st.y - st.crop[1] * ch * f.s, cw * f.s, ch * f.s); g.restore(); }
-  g.drawImage(kit, 0, 0, W, H, 0, 0, W, H);
-  // Eliran's idle: the same motion as the templates' setT (1vw = 10.8px)
-  const k = p => Math.sin(2 * Math.PI * t / p), [ex, ey, ew, eh] = geo.el, [ox, oy] = geo.o;
+  g.drawImage(kit.frame, 0, 0);
+  // Eliran's idle: the same motion as the templates' (brand.js idle; 1vw = 10.8px), as strong and as fast as the sliders say
+  const k = p => Math.sin(2 * Math.PI * t * st.speed / p), [ex, ey] = geo.el, [ox, oy] = geo.o;
   g.save();
-  g.translate(ox, oy + k(5) * 4.32); g.rotate(k(7) * .6 * Math.PI / 180); g.scale(1 + k(4) * .008, 1 + k(4) * .008); g.translate(-ox, -oy);
-  g.drawImage(kit, 0, H, ew, eh, ex, ey, ew, eh);
+  const grow = 1 + k(4) * .0088 * st.bob;
+  g.translate(ox, oy + k(5) * 4.752 * st.bob); g.rotate(k(7) * .66 * st.sway * Math.PI / 180); g.scale(grow, grow); g.translate(-ox, -oy);
+  g.drawImage(kit.eliran, ex, ey);
   g.restore();
+  if (kit.front) g.drawImage(kit.front, 0, 0);
 }
 
 /* ---------- The live preview ---------- */
@@ -48,11 +58,13 @@ function preview() {
   }
   requestAnimationFrame(preview);
 }
+const MOVES = ["bob", "sway", "speed"];
 const time = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
 function sync() {
   st.len = Math.min(st.len, st.dur); st.start = Math.max(0, Math.min(st.start, st.dur - st.len));
   $("start").max = Math.max(0, st.dur - st.len); $("start").value = st.start; $("len").max = Math.min(MAX_LEN, st.dur); $("len").min = Math.min(3, st.dur); $("len").value = st.len;
   $("startO").textContent = time(st.start); $("lenO").textContent = `${+st.len.toFixed(1)} שנ'`; $("zoomO").textContent = Math.round(st.zoom * 100) + "%";
+  for (const k of MOVES) { $(k).value = st[k]; $(k + "O").textContent = Math.round(st[k] * 100) + "%"; }
 }
 const seek = v => { st.start = v; sync(); clip.currentTime = st.start; scanSoon(); };
 $("start").oninput = e => seek(+e.target.value);
@@ -60,6 +72,7 @@ $("less").onclick = () => seek(st.start - .5);
 $("more").onclick = () => seek(st.start + .5);
 $("len").oninput = e => { st.len = +e.target.value; sync(); scanSoon(); };
 $("zoom").oninput = e => { st.zoom = +e.target.value; sync(); };
+for (const k of MOVES) $(k).oninput = e => { st[k] = +e.target.value; sync(); };
 $("sound").onchange = e => { clip.muted = !e.target.checked; };
 // Dragging the picture moves the clip in its place
 let drag = null;
@@ -224,8 +237,10 @@ $("share").onclick = () => {
 /* ---------- Start: the design from the link ---------- */
 try {
   geo = JSON.parse(q.get("g"));
+  if (geo.size === "feed") H = 1350;
+  Object.assign($("view"), { width: W / 2, height: H / 2 }); $("view").style.aspectRatio = $("result").style.aspectRatio = `${W} / ${H}`;
   const bin = atob(q.get("d").replace(/-/g, "+").replace(/_/g, "/")), u = Uint8Array.from(bin, c => c.charCodeAt(0));
-  kit = await createImageBitmap(new Blob([u], { type: "image/webp" }));
+  kit = await parts(new Blob([u], { type: "image/webp" }));
   if (typeof VideoEncoder === "undefined") say("הדפדפן הזה לא יכול ליצור סרטונים. פתחו ב-Chrome מעודכן.", true);
   else { show("pick"); say("בחרו סרטון מהמכשיר"); }
   preview();

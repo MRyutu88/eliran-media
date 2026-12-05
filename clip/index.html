@@ -8,7 +8,7 @@
 <link rel="icon" href="data:,">
 <title>אלירן · סרטון</title>
 <!-- Makes a video post on the device (docs/news/device_video.md). The Newsroom opens it with the post's design inside the
-     link (after the #, so it never reaches the server): the user picks a clip, trims it, and the page makes the 9:16 MP4
+     link (after the #, so it never reaches the server): the user picks a clip, trims it, and the page makes the MP4 (4:5 or 9:16)
      with WebCodecs and shares it. The clip is never uploaded. Code only lives here (public repo eliran-media). -->
 <script type="importmap">
 { "imports": {
@@ -51,6 +51,9 @@
       <div class="in"><button id="less" aria-label="חצי שנייה אחורה">−</button><input id="start" type="range" min="0" step="0.1"><button id="more" aria-label="חצי שנייה קדימה">+</button></div></div>
     <div class="f"><label for="len">אורך</label><output id="lenO"></output><div class="in"><input id="len" type="range" min="3" step="0.5"></div></div>
     <div class="f"><label for="zoom">גודל</label><output id="zoomO"></output><div class="in"><input id="zoom" type="range" min="1" max="3" step="0.05" value="1"></div></div>
+    <div class="f"><label for="bob">אלירן: למעלה ולמטה</label><output id="bobO"></output><div class="in"><input id="bob" type="range" min="0" max="3" step="0.1"></div></div>
+    <div class="f"><label for="sway">אלירן: לצדדים</label><output id="swayO"></output><div class="in"><input id="sway" type="range" min="0" max="3" step="0.1"></div></div>
+    <div class="f"><label for="speed">אלירן: מהירות</label><output id="speedO"></output><div class="in"><input id="speed" type="range" min="0.5" max="3" step="0.1"></div></div>
     <label class="check"><input id="sound" type="checkbox" checked>עם הקול של הסרטון</label>
     <button id="make" class="main">צור סרטון</button>
     <button id="other">סרטון אחר</button>
@@ -61,6 +64,6 @@
     <div class="row"><a id="save" class="btn" download>שמור</a><button id="again">חזרה לעריכה</button></div>
   </section>
 </main>
-<script type="module" src="clip.js?v=1"></script>
+<script type="module" src="clip.js?v=2"></script>
 </body>
 </html>
