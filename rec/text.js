@@ -5,7 +5,7 @@
 // Fonts: the brand pair (Karantina for titles, Rubik for the body) and two more, local copies of the Google Fonts
 // subsets (SIL Open Font License) in fonts/, loaded with the FontFace API (no CSS), so the render never waits on a CDN.
 // Hebrew is drawn right to left (canvas direction "rtl" per line when the line starts with a Hebrew letter).
-const V = "17";
+const V = "18";
 export const REF = 1080; // the text canvas is drawn for a frame this wide, then scaled to the output
 const WRAP = 0.88;       // the widest line, as a fraction of the frame width
 

@@ -12,14 +12,14 @@
 // that wait for approval are left out (edit.js withoutPending), subtitles are drawn (subs.js), and the MP4 is written
 // as Blob parts (moov at the end) instead of one ArrayBuffer, so a 5-minute take does not hold the file in memory.
 import { Muxer, StreamTarget } from "mp4-muxer";
-import { sceneAt, applyScene, outToTake, outLength, withoutPending } from "./edit.js?v=17";
-import { cutBuffer } from "./cuts.js?v=17";
-import { subPages } from "./subs.js?v=17";
-import { processVoice } from "./voice.js?v=17";
-import { composite, mixAudio, videoNeeds, sourceFor, releaseIdle } from "./layers.js?v=17";
-import { addMusic, duckRanges } from "./music.js?v=17";
-import { audioOf } from "./video.js?v=17";
-import { loadFonts } from "./text.js?v=17";
+import { sceneAt, applyScene, outToTake, outLength, withoutPending } from "./edit.js?v=18";
+import { cutBuffer } from "./cuts.js?v=18";
+import { subPages } from "./subs.js?v=18";
+import { processVoice } from "./voice.js?v=18";
+import { composite, mixAudio, videoNeeds, sourceFor, releaseIdle } from "./layers.js?v=18";
+import { addMusic, duckRanges } from "./music.js?v=18";
+import { audioOf } from "./video.js?v=18";
+import { loadFonts } from "./text.js?v=18";
 
 const PHYS_DT = 1 / 60, SETTLE = 90; // physics step; steps at the start pose before frame 0 so the hat is at rest
 const CUT_SETTLE = 30; // at a cut (version 13) the hat starts again from rest and settles at the new pose

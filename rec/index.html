@@ -254,6 +254,72 @@
   #r-bar { background: var(--card); border-radius: 999px; height: 14px; overflow: hidden; }
   #r-fill { background: var(--hot); height: 100%; width: 0; transition: width .2s; }
   #r-text { text-align: center; font-size: 14px; direction: rtl; min-height: 1.4em; margin: 0; }
+  /* ---- a computer (version 18, studio plan session 7): from 1024px wide. Elements that only a computer shows are hidden
+     above the query. Eliran in a full-height column on the right; in the editor the panel of the selected block above
+     the wide timeline (the user picked this from two sketches, 06.12). Keys, wheel and drag-drop: desk.js. */
+  #ed-adds { display: contents; }
+  #ed-empty, #devices, #takes-import { display: none; }
+  @media (min-width: 1024px) {
+    header { padding: 10px 16px; }
+    body { display: grid; grid-template-columns: auto 360px; grid-template-rows: auto minmax(0, 1fr); justify-content: center;
+           column-gap: 24px; padding-bottom: 14px; }
+    header { grid-column: 1 / -1; }
+    .stage { grid-column: 1; grid-row: 2; width: min(calc((100dvh - 74px) * 9 / 16), calc(100vw - 420px)); padding: 0; }
+    #view, #ed-comp { height: auto; width: auto; max-height: 100%; max-width: 100%; }
+    .controls { grid-column: 2; grid-row: 2; justify-content: center; padding: 0; gap: 14px; min-height: 0; overflow-y: auto; }
+    .chips { justify-content: flex-start; }
+    #devices:not([hidden]) { display: flex; flex-direction: column; gap: 8px; }
+    #devices label { display: flex; align-items: center; gap: 8px; }
+    #devices select { flex: 1; min-width: 0; font: inherit; font-size: 14px; color: var(--cream); background: var(--card);
+                      border: 1px solid var(--line); border-radius: 10px; padding: 7px 8px; }
+    button:hover:not(:disabled) { filter: brightness(1.14); }
+    :focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+
+    body.editing { grid-template-columns: auto minmax(0, 1fr); justify-content: stretch; column-gap: 14px; padding: 0 14px 12px; }
+    body.editing header { padding-inline: 0; }
+    body.editing .stage { width: min(calc((100dvh - 70px) * 9 / 16), 40vw); }
+    body.editing #editor { grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; padding: 0; display: grid; gap: 8px;
+      grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+      grid-template-areas: "bar foot" "pending pending" "panel panel" "tl tl" "adds adds"; }
+    .ed-bar { grid-area: bar; }
+    #ed-foot { grid-area: foot; }
+    #ed-foot button { flex: none; padding: 8px 16px; font-size: 15px; }
+    #ed-pending { grid-area: pending; }
+    #ed-sheet, #ed-empty { grid-area: panel; min-height: 0; max-height: none; overflow-y: auto; padding: 14px 18px; }
+    #ed-sheet { gap: 10px; }
+    #ed-sh-body { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 760px; }
+    #ed-sheet:not([hidden]) > * { flex-shrink: 0; }
+    #ed-sheet[hidden] + #ed-empty { display: flex; flex-direction: column; gap: 10px; color: var(--dim); font-size: 14px;
+                                    background: var(--card); border-radius: 12px; }
+    #ed-empty p { margin: 0; }
+    #ed-empty dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; align-items: center; }
+    #ed-empty dd { margin: 0; }
+    kbd { display: inline-block; min-width: 1.8em; text-align: center; font: 12px ui-monospace, Consolas, monospace; color: var(--cream);
+          background: #110c16; border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+    #ed-tl { grid-area: tl; }
+    #ed-adds { grid-area: adds; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
+    #ed-add[hidden], #ed-add2[hidden] { display: flex !important; } /* the phone hides them under an open panel */
+    @media (max-width: 1279px) { /* a narrow window: close/render get their own row, so the take's name and "saved" stay */
+      body.editing #editor { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto auto auto;
+        grid-template-areas: "bar" "pending" "panel" "tl" "adds" "foot"; }
+      #ed-foot { justify-content: flex-end; }
+    }
+    #ed-add button, #ed-add2 button { flex: none; padding: 9px 11px; font-size: 14px; }
+
+    /* sheets over the page: a readable column, the settings beside Eliran */
+    #takes, #studio, #result { padding-inline: max(12px, calc(50% - 380px)); }
+    #render { padding-inline: max(14px, calc(50% - 300px)); }
+    #takes-import { display: block; margin-inline-start: auto; padding: 8px 14px; }
+    #takes-close { margin-inline-start: 0; }
+    #settings { inset: 0 auto 0 0; width: 420px; max-height: none; border: 0; border-right: 1px solid var(--line); border-radius: 0; }
+  }
+  /* files dragged over the page: where they land */
+  body.editing[data-drop] .stage, body.editing[data-drop] #ed-tl { outline: 2px dashed var(--hot); outline-offset: -2px; }
+  body.editing[data-drop="pop"] .stage::after, body.editing[data-drop="bg"] #ed-tl::after {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 12px;
+    background: rgba(22,16,28,.82); color: var(--hot); font-weight: 700; z-index: 4; pointer-events: none; }
+  body.editing[data-drop="pop"] .stage::after { content: "⧉ לשחרר כאן: קופץ על המסך"; }
+  body.editing[data-drop="bg"] #ed-tl::after { content: "▭ לשחרר: רקע מנקודת הסמן (קובץ קול = מוזיקה)"; }
 </style>
 </head>
 <body>
@@ -300,6 +366,11 @@
     <button id="takes-btn">🎞 הקלטות</button>
     <button id="studio-btn">🎬 סטודיו</button>
     <button id="swap">החלף מודל</button>
+    <button id="install" hidden>💻 להתקין כאפליקציה</button>
+  </div>
+  <div id="devices" hidden>
+    <label>📷 <select id="cam-sel" aria-label="מצלמה"></select></label>
+    <label>🎤 <select id="mic-sel" aria-label="מיקרופון"></select></label>
   </div>
   <p id="hint" class="hint" hidden></p>
 </div>
@@ -320,6 +391,7 @@
     <div class="ed-names"><span>מצלמה</span><span>אפקטים</span><span>רקע</span><span>תמונות</span><span>טקסט</span><span>כתוביות</span><span>סמנים</span><span class="music">מוזיקה</span></div>
     <div id="ed-head"></div>
   </div>
+  <div id="ed-adds">
   <div id="ed-add" class="row">
     <button id="ed-add-cam">+ מצלמה</button>
     <button id="ed-add-fx">+ אפקט</button>
@@ -337,6 +409,7 @@
     <button id="ed-add-lib">📚 מדיה</button>
     <input id="ed-pick-audio" type="file" accept="audio/*" hidden>
   </div>
+  </div>
   <div id="ed-sheet" hidden>
     <div class="ed-sh-top">
       <b id="ed-sh-title"></b>
@@ -346,7 +419,21 @@
     </div>
     <div id="ed-sh-body"></div>
   </div>
-  <div class="row">
+  <div id="ed-empty">
+    <p>בוחרים קטע בציר הזמן, או מוסיפים מהכפתורים למטה.</p>
+    <dl>
+      <dt><kbd>רווח</kbd> <kbd>K</kbd></dt><dd>נגן / עצור</dd>
+      <dt><kbd>J</kbd> <kbd>L</kbd></dt><dd>2 שניות אחורה / קדימה</dd>
+      <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>פריים קדימה / אחורה, כמו הכיוון בציר (עם Shift: שנייה)</dd>
+      <dt><kbd>S</kbd></dt><dd>התחלת חיתוך, ועוד פעם: מוחק עד כאן</dd>
+      <dt><kbd>Delete</kbd></dt><dd>מוחק את הקטע המסומן</dd>
+      <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>ביטול</dd>
+      <dt><kbd>Esc</kbd></dt><dd>סגירה</dd>
+      <dt>גלגלת על הציר</dt><dd>זום (עם Shift: תזוזה בזמן)</dd>
+    </dl>
+    <p>אפשר לגרור קבצים מהמחשב: על Eliran = קופץ, על ציר הזמן = רקע, קובץ קול = מוזיקה.</p>
+  </div>
+  <div id="ed-foot" class="row">
     <button id="ed-close">✓ שמור טיוטה וסגור</button>
     <button id="ed-render" class="main">🎬 רנדר לוידאו</button>
   </div>
@@ -399,7 +486,7 @@
 </div>
 
 <div id="takes" hidden>
-  <header><h1>🎞 הקלטות</h1><button id="takes-close">סגור</button></header>
+  <header><h1>🎞 הקלטות</h1><button id="takes-import">📂 לפתוח קובץ ביצוע</button><input id="takes-pick" type="file" accept=".eliperf" multiple hidden><button id="takes-close">סגור</button></header>
   <p id="takes-note" class="hint"></p>
   <ul id="takes-list"></ul>
 </div>
@@ -407,7 +494,7 @@
 <!-- REC_VERSION: bump it here, in app.js and in every local import ("?v=") on each publish (docs/phone_recording.md,
      "Updates and the phone's cache"). GitHub Pages lets the phone cache each file for 10 minutes; mixed old/new files
      crashed the page on "טוען…" (25.11). -->
-<meta name="rec-version" content="17">
+<meta name="rec-version" content="18">
 <script>
   // Boot guard: if the page code fails to load or crashes before it starts, say so (with a fresh reload) instead of
   // "טוען…" forever.
@@ -430,6 +517,6 @@
     setTimeout(function () { fail("לקח יותר מדי זמן, אולי אין אינטרנט"); }, 40000);
   })();
 </script>
-<script type="module" src="app.js?v=17" onerror="__recBootFail('קובץ חסר')"></script>
+<script type="module" src="app.js?v=18" onerror="__recBootFail('קובץ חסר')"></script>
 </body>
 </html>

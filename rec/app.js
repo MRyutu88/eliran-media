@@ -3,21 +3,23 @@
 // (play, share, save, delete) -> "נגן מחדש" drives Eliran from the file, and can record that to a new video ->
 // "ערוך" opens the timeline editor on the take (editor.js), which renders the edit offline to an MP4 (render.js).
 // Text in Hebrew; values from files are set with textContent.
-import { createStage } from "./avatar.js?v=17";
-import { createTracker } from "./tracking.js?v=17";
-import { FaceRig } from "./mapping.js?v=17";
-import { startRecording, pickType, frameDrawn } from "./recorder.js?v=17";
-import { TakeWriter, readTake, createReplay, EXT } from "./take.js?v=17";
-import { createEditor } from "./editor.js?v=17";
-import { mediaIds } from "./layers.js?v=17";
-import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=17";
-import { createStudio } from "./studio.js?v=17";
-import { createTicket } from "./ticket.js?v=17";
-import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=17";
+import { createStage } from "./avatar.js?v=18";
+import { createTracker } from "./tracking.js?v=18";
+import { FaceRig } from "./mapping.js?v=18";
+import { startRecording, pickType, frameDrawn } from "./recorder.js?v=18";
+import { TakeWriter, readTake, createReplay, EXT } from "./take.js?v=18";
+import { createEditor } from "./editor.js?v=18";
+import { mediaIds } from "./layers.js?v=18";
+import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=18";
+import { createStudio } from "./studio.js?v=18";
+import { createTicket } from "./ticket.js?v=18";
+import { desk, initDesk } from "./desk.js?v=18";
+import { createPC } from "./pc.js?v=18";
+import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=18";
 
 // Must match <meta name="rec-version"> in index.html. A different value = the phone mixed cached files from two
 // versions: reload once with a fresh URL (index.html then comes fresh and asks for matching files).
-const REC_VERSION = "17";
+const REC_VERSION = "18";
 if (document.querySelector('meta[name="rec-version"]')?.content !== REC_VERSION) {
   const key = "rec-reload-" + REC_VERSION;
   if (!sessionStorage.getItem(key)) {
@@ -33,7 +35,7 @@ const ui = {
   view: $("view"), cam: $("cam"), status: $("status"), fps: $("fps"), dot: $("rec-dot"), hint: $("hint"),
   pick: $("pick"), input: $("pick-input"), start: $("start"), record: $("record"), chips: $("chips"),
   micRetry: $("mic-retry"), mirror: $("t-mirror"), showCam: $("t-cam"), fBody: $("f-body"), fClose: $("f-close"),
-  calib: $("calib"), swap: $("swap"), takesBtn: $("takes-btn"), setBtn: $("set-btn"),
+  calib: $("calib"), swap: $("swap"), devices: $("devices"), camSel: $("cam-sel"), micSel: $("mic-sel"), install: $("install"), importBtn: $("takes-import"), importPick: $("takes-pick"), takesBtn: $("takes-btn"), setBtn: $("set-btn"),
   set: $("settings"), setList: $("set-list"), setClose: $("set-close"), setReset: $("set-reset"),
   tabBody: $("tab-body"), tabVoice: $("tab-voice"), tabStudio: $("tab-studio"), presetInput: $("preset-input"), resultNote: $("result-note"),
   result: $("result"), playback: $("playback"), meta: $("meta"), share: $("share"), save: $("save"), savePerf: $("save-perf"),
@@ -153,6 +155,10 @@ const HOWTO = {
   camera: "בכרום: לחיצה על הסמל שליד הכתובת, \"הרשאות\", ולאפשר מצלמה. אם זה לא עוזר: הגדרות הטלפון, אפליקציות, Chrome, הרשאות, מצלמה.",
   mic: "בכרום: לחיצה על הסמל שליד הכתובת, \"הרשאות\", ולאפשר מיקרופון. אם זה לא עוזר: הגדרות הטלפון, אפליקציות, Chrome, הרשאות, מיקרופון.",
 };
+if (desk()) { // on a computer the second step is in Windows
+  HOWTO.camera = "בכרום: לחיצה על הסמל שליד הכתובת ולאפשר מצלמה. אם זה לא עוזר: הגדרות Windows, פרטיות, מצלמה.";
+  HOWTO.mic = "בכרום: לחיצה על הסמל שליד הכתובת ולאפשר מיקרופון. אם זה לא עוזר: הגדרות Windows, פרטיות, מיקרופון.";
+}
 function deviceError(device, e) {
   const name = e?.name || "Error", what = device === "camera" ? "למצלמה" : "למיקרופון";
   if (name === "NotAllowedError" || name === "SecurityError") return `אין הרשאה ${what} (${name}). ${HOWTO[device]}`;
@@ -161,6 +167,52 @@ function deviceError(device, e) {
   return `לא הצלחתי להפעיל ${device === "camera" ? "את המצלמה" : "את המיקרופון"} (${name}).`;
 }
 let micError = null;
+// Which camera and mic (the computer's pickers, #devices): {cam, mic} device ids, kept in this browser.
+const DEV_KEY = "eliran-devices";
+const chosen = (() => { try { return JSON.parse(localStorage.getItem(DEV_KEY) || "{}") || {}; } catch { return {}; } })();
+// the chosen device when it is plugged in, else the browser's own choice
+async function openDevice(kind, base) {
+  const id = chosen[kind === "video" ? "cam" : "mic"];
+  if (id) {
+    try { return await navigator.mediaDevices.getUserMedia({ [kind]: { ...base, deviceId: { exact: id } } }); }
+    catch (e) { if (e?.name !== "OverconstrainedError" && e?.name !== "NotFoundError") throw e; }
+  }
+  return navigator.mediaDevices.getUserMedia({ [kind]: base });
+}
+async function listDevices() {
+  if (!desk() || !media) return;
+  const all = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+  for (const [sel, kind, track, name] of [[ui.camSel, "videoinput", media.getVideoTracks()[0], "מצלמה"], [ui.micSel, "audioinput", media.getAudioTracks()[0], "מיקרופון"]]) {
+    const list = all.filter((d) => d.kind === kind && d.deviceId);
+    sel.replaceChildren(...list.map((d, i) => new Option(d.label || `${name} ${i + 1}`, d.deviceId)));
+    sel.value = track?.getSettings().deviceId || "";
+    sel.disabled = list.length < 2;
+  }
+  ui.devices.hidden = false;
+}
+async function switchDevice(which, id) {
+  if (busy || !media) return;
+  busy = true;
+  chosen[which] = id;
+  localStorage.setItem(DEV_KEY, JSON.stringify(chosen));
+  try {
+    if (which === "mic") await openMic();
+    else {
+      for (const t of media.getVideoTracks()) { t.stop(); media.removeTrack(t); }
+      const v = await openDevice("video", VIDEO);
+      for (const t of v.getVideoTracks()) media.addTrack(t);
+      ui.cam.srcObject = media;
+      await ui.cam.play().catch((e) => console.warn("preview play", e));
+      say("");
+    }
+  } catch (e) {
+    console.warn("switch device", e);
+    say(deviceError(which === "mic" ? "mic" : "camera", e), true);
+  }
+  busy = false;
+  listDevices();
+}
+navigator.mediaDevices?.addEventListener?.("devicechange", () => listDevices());
 // The mic without echo cancellation and auto gain (both colour the voice; the level is set in voice.js), noise
 // suppression as set in "🎤 קול". Then the live chain (voice changer + clean-up) for the recorded video.
 const micTrack = () => media?.getAudioTracks()[0] ?? null;
@@ -168,8 +220,7 @@ async function openMic() {
   for (const t of media.getAudioTracks()) { t.stop(); media.removeTrack(t); }
   liveVoice?.close(); liveVoice = null;
   try {
-    const a = await navigator.mediaDevices.getUserMedia({ audio: {
-      echoCancellation: false, autoGainControl: false, noiseSuppression: voiceSettings.clean, channelCount: 1 } });
+    const a = await openDevice("audio", { echoCancellation: false, autoGainControl: false, noiseSuppression: voiceSettings.clean, channelCount: 1 });
     for (const t of a.getAudioTracks()) media.addTrack(t);
     micError = null;
   } catch (e) {
@@ -200,7 +251,7 @@ ui.start.onclick = async () => {
   try {
     if (!media) {
       say("מבקש גישה למצלמה…");
-      media = await navigator.mediaDevices.getUserMedia({ video: VIDEO });
+      media = await openDevice("video", VIDEO);
       step = "mic";
       say("מבקש גישה למיקרופון…");
       await openMic();
@@ -215,6 +266,7 @@ ui.start.onclick = async () => {
     showMain(ui.record);
     showMicState();
     keepAwake();
+    listDevices();
   } catch (e) {
     console.error(step, e);
     if (step === "tracker") {
@@ -287,7 +339,8 @@ const FSI = String.fromCharCode(0x2068), PDI = String.fromCharCode(0x2069);
 const isolate = (parts) => parts.filter(Boolean).map((x) => FSI + x + PDI).join(" · ");
 const niceDate = (at) => new Date(at).toLocaleString("he-IL", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
 function lockUi(on) {
-  for (const b of [ui.swap, ui.takesBtn, ui.micRetry]) b.disabled = on; // "⚙ הגדרות" stays open: it is the look, not the take
+  for (const b of [ui.swap, ui.takesBtn, ui.micRetry, ui.camSel, ui.micSel]) b.disabled = on; // "⚙ הגדרות" stays open: it is the look, not the take
+  if (!on) listDevices(); // a list of one stays disabled
 }
 
 ui.record.onclick = async () => {
@@ -371,6 +424,7 @@ function shareTake(t) {
 const savePerf = (t) => download(t.perf, `${t.base}.${EXT}`);
 
 function openResult(t) {
+  if (!t.video) return;
   current = t;
   if (lastUrl) URL.revokeObjectURL(lastUrl);
   lastUrl = URL.createObjectURL(t.video);
@@ -394,6 +448,39 @@ ui.resultEdit.onclick = () => { if (current) { closeResult(); openEditor(current
 function closeResult() { ui.playback.pause(); ui.result.hidden = true; }
 ui.again.onclick = closeResult;
 
+// ---- a performance file from outside (version 18): dragged in, picked, or from the PC's copy of a sent take ---------
+// Becomes a take without a video of its own (video null): the editor, "נגן מחדש" and the render work from the file.
+async function importTake(file, { id, name } = {}) {
+  const data = await readTake(file); // throws when it is not a performance file
+  const list = await allTakes();
+  const same = list.find((t) => (id && t.id === id) || (!id && t.imported && t.perf.size === file.size && t.ms === data.header.durationMs));
+  if (same) return same;
+  const at = Date.now();
+  const rec = {
+    id: id || String(at), name: (name || file.name?.replace(/\.eliperf$/i, "") || "הקלטה מיובאת").slice(0, 60), base: `eliran-${stamp(new Date(at))}`,
+    at, ms: Math.round(data.header.durationMs), kind: "live", imported: true, video: null, videoType: "video/mp4",
+    perf: new Blob([file], { type: "application/octet-stream" }), dets: data.header.det.count, audio: !!data.audio,
+  };
+  await putTake(rec);
+  navigator.storage?.persist?.();
+  return rec;
+}
+async function importTakes(files) {
+  const got = [];
+  for (const f of files) {
+    try { got.push(await importTake(f)); }
+    catch (e) { console.warn("import", f.name, e); say(`${f.name}: זה לא קובץ ביצוע שאפשר לפתוח.`, true); setTimeout(() => say(""), 4000); }
+  }
+  if (!got.length) return;
+  countDrafts();
+  if (!ui.takes.hidden) renderTakes();
+  if (got.length === 1 && stage.vrm && !editor.active && !liveRec) { ui.takes.hidden = true; openEditor(got[0]); return; }
+  say(`✓ ${got.length === 1 ? "ההקלטה נוספה" : `${got.length} הקלטות נוספו`} ל-🎞 הקלטות.`);
+  setTimeout(() => say(""), 3500);
+}
+ui.importBtn.onclick = () => ui.importPick.click();
+ui.importPick.onchange = () => { const files = [...ui.importPick.files]; ui.importPick.value = ""; importTakes(files); };
+
 // ---- takes list ---------------------------------------------------------------------------------------------
 ui.takesBtn.onclick = () => { ui.takes.hidden = false; renderTakes(); };
 ui.takesClose.onclick = () => { ui.takes.hidden = true; };
@@ -415,7 +502,7 @@ async function renderTakes() {
   try { list = await allTakes(); } catch (e) { console.error(e); }
   ui.takesList.replaceChildren();
   const drafts = list.filter(isDraft).sort((a, b) => (b.edit.updated || 0) - (a.edit.updated || 0)), rest = list.filter((t) => !isDraft(t));
-  ui.takesNote.textContent = list.length ? `${list.length} הקלטות, שמורות רק בדפדפן הזה בטלפון.${drafts.length ? ` ${drafts.length} טיוטות שעוד לא רונדרו.` : ""}` : "אין עדיין הקלטות.";
+  ui.takesNote.textContent = list.length ? `${list.length} הקלטות, שמורות רק בדפדפן הזה${desk() ? "" : " בטלפון"}.${drafts.length ? ` ${drafts.length} טיוטות שעוד לא רונדרו.` : ""}` : "אין עדיין הקלטות.";
   const heading = (text) => { const h = document.createElement("h2"); h.textContent = text; ui.takesList.append(h); };
   if (drafts.length) heading("📝 טיוטות (עריכה שעוד לא יצאה לווידאו)");
   drafts.forEach((t) => takeItem(t, true));
@@ -434,17 +521,16 @@ function takeItem(t, draft) {
       name.append(b);
     }
     if (draft) li.className = "draft";
-    meta.textContent = isolate([niceDate(t.at), fmt(t.ms), t.audio ? "" : "בלי קול",
+    meta.textContent = isolate([niceDate(t.at), fmt(t.ms), t.audio ? "" : "בלי קול", t.video ? "" : "מקובץ ביצוע (אין וידאו עד רנדר)",
       t.kind === "render" && t.render ? `ערוך ${t.render.h}p${t.render.fps}` : draft ? `נערך ${niceDate(t.edit.updated || t.at)}` : ""]);
     head.append(name, meta);
     row.className = "chips";
     row.append(
-      btn("▶ צפה", () => { ui.takes.hidden = true; openResult(t); }),
+      ...(t.video ? [btn("▶ צפה", () => { ui.takes.hidden = true; openResult(t); })] : []),
       btn(draft ? "✂ המשך לערוך" : t.edit && t.kind !== "render" ? "✂ ערוך שוב" : "✂ ערוך", () => { ui.takes.hidden = true; openEditor(t); }),
       btn("↻ נגן מחדש", () => { ui.takes.hidden = true; startReplay(t); }),
       ...(t.kind === "render" ? [] : [btn(studio.sent(t.id) ? "📤 נשלח ✓ (שוב)" : "📤 לסטודיו", () => { ui.takes.hidden = true; studio.open(t); })]),
-      btn("שתף", () => shareTake(t)),
-      btn("שמור וידאו", () => download(t.video, videoFile(t).name)),
+      ...(t.video ? [btn("שתף", () => shareTake(t)), btn("שמור וידאו", () => download(t.video, videoFile(t).name))] : []),
       btn("שמור ביצוע", () => savePerf(t)),
       btn("✎ שם", async () => {
         const n = prompt("שם להקלטה:", t.name);
@@ -571,6 +657,7 @@ function stopReplay() {
   show(...shown);
 }
 
+const pc = createPC(); // this computer's studio server (pc.js), used only after "🔌 לחבר"
 // ---- editor ("ערוך": timeline on a take, offline render; editor.js) -------------------------------------------------
 const editor = createEditor({
   stage,
@@ -580,6 +667,7 @@ const editor = createEditor({
   // version 16: the studio's clips and music (studio.js, made further down: only called from the editor's panels)
   library: { list: () => studio.libraryList(), get: (lib) => studio.libraryClip(lib) },
   tracks: { list: () => studio.musicList(), get: (id) => studio.musicTrack(id) },
+  pc,
   onClose: (saved) => {
     gcMedia();
     if (media) keepAwake();
@@ -871,7 +959,17 @@ ui.setReset.onclick = () => {
 };
 
 // ---- the studio ("🎬 סטודיו", studio.js): send takes, ask the PC for clips, get clips and projects back ----------------
-const studio = createStudio({ idb, allTakes, putTake, putMedia, getMedia, openEditor: (t) => openEditor(t), openSettings, download, say, setTranscript });
+const studio = createStudio({ idb, allTakes, putTake, putMedia, getMedia, openEditor: (t) => openEditor(t), openSettings, download, say, setTranscript, pc, importTake });
+initDesk({ editor, importTakes, addClips: (files) => studio.addClips(files), say });
+
+// "התקנה כאפליקציה" on a computer (the phone has it in Chrome's menu)
+let installEvent = null;
+addEventListener("beforeinstallprompt", (e) => { if (!desk()) return; e.preventDefault(); installEvent = e; ui.install.hidden = false; });
+addEventListener("appinstalled", () => { ui.install.hidden = true; });
+ui.install.onclick = async () => { const ev = installEvent; installEvent = null; ui.install.hidden = true; await ev?.prompt(); };
+if (desk()) ui.pick.textContent = "בחר קובץ VRM מהמחשב";
+ui.camSel.onchange = () => switchDevice("cam", ui.camSel.value);
+ui.micSel.onchange = () => switchDevice("mic", ui.micSel.value);
 // A video ticket of the Newsroom (ticket.js, version 17): the prompter, and #op / #send / #project / #get
 const ticket = createTicket({ allTakes, studio, openEditor: (t) => openEditor(t), say, recording: () => !!liveRec, busy: () => !!liveRec || editor.rendering });
 // The PC's transcript of a sent take (studio.js, version 13): kept on the take as `transcript` {words [{w, t, d}] on the
@@ -975,7 +1073,7 @@ window.__recBooted = true; // index.html boot guard
   }
   countDrafts();
   if (saved?.blob) await loadModel(saved.blob, saved.name);
-  else { say("בפעם הראשונה: בוחרים את קובץ ה-VRM של אלירן. הוא נשאר רק בטלפון ולא עולה לשום מקום."); showMain(ui.pick); }
+  else { say(`בפעם הראשונה: בוחרים את קובץ ה-VRM של אלירן. הוא נשאר רק ${desk() ? "בדפדפן הזה" : "בטלפון"} ולא עולה לשום מקום.`); showMain(ui.pick); }
   addEventListener("hashchange", ticket.run); // the page is already open and the Newsroom's link lands on it
   await ticket.run(); // after the model: the editor opens only with Eliran there
 })();

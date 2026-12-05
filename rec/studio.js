@@ -25,11 +25,15 @@
 //   - for the editor (version 16): "📚 מדיה" lists and downloads the clips (libraryList / libraryClip), "🎵 מוזיקה"
 //     the studio's music (musicList / musicTrack: music/library.json + music/<file> in the repo, pushed by the PC from
 //     brand/music/; a downloaded track is kept as "studio:music:<id>").
+//   - on the computer (version 18, ctx.pc = pc.js): the card "💻 הספרייה במחשב הזה" connects to the PC's own studio
+//     server: the whole library in "📚 מדיה", a download now, and a project whose take this browser does not have
+//     fetches the take from the PC (ctx.importTake). The token and the repo work as on the phone.
 // Git Data API only (blobs, trees, commits, refs): GitHub refuses blobs over ~40 MB, so a file over PART is stored as
 // <path>.000, .001, ... and joined when read (scripts/studio_sync.py does the same). The token (fine-grained, Contents
 // read/write on eliran-studio only) is kept in this browser's localStorage and goes only to api.github.com.
-import { readTake, EXT } from "./take.js?v=17";
-import { libClips } from "./edit.js?v=17";
+import { readTake, EXT } from "./take.js?v=18";
+import { libClips } from "./edit.js?v=18";
+import { desk } from "./desk.js?v=18";
 
 const CFG_KEY = "eliran-studio", STATE_KEY = "eliran-studio-state";
 const REPO = "MRyutu88/eliran-studio", API = "https://api.github.com", PART = 32 * 2 ** 20;
@@ -159,7 +163,8 @@ function parseTime(s) {
 const safeName = (name) => (name || "file").normalize("NFKD").replace(/[^\w.-]+/g, "_").replace(/^[._]+/, "").slice(-60) || "file";
 
 // ---- the panel ----------------------------------------------------------------------------------------------------
-// ctx: {idb(mode, fn, store?), allTakes, putTake, putMedia, getMedia, openEditor(take), openSettings(tab), download(blob, name), say}
+// ctx: {idb(mode, fn, store?), allTakes, putTake, putMedia, getMedia, openEditor(take), openSettings(tab), download(blob, name), say,
+//       pc (pc.js), importTake(blob, {id, name}) -> take}
 export function createStudio(ctx) {
   const ui = { panel: document.getElementById("studio"), body: document.getElementById("st-body"), note: document.getElementById("st-note"),
     sync: document.getElementById("st-sync"), close: document.getElementById("st-close"), btn: document.getElementById("studio-btn") };
@@ -267,24 +272,45 @@ export function createStudio(ctx) {
     await loadClips();
     if (api && (!remote.head || Date.now() - remote.at > POLL_MS)) await sync({ quiet: true });
   }
+  // The computer's library when "🔌" connected it: lib -> summary; pcError = why it did not answer.
+  let pcLib = new Map(), pcError = "";
+  async function readPc() {
+    if (!ctx.pc?.on) { pcLib = new Map(); pcError = ""; return; }
+    try { pcLib = new Map((await ctx.pc.library()).map((x) => [x.id, x])); pcError = ""; }
+    catch (e) { console.warn("pc", e); pcLib = new Map(); pcError = "הסטודיו במחשב לא עונה."; }
+  }
   async function libraryList() {
-    await fresh();
-    const libs = [...new Set([...clips.keys(), ...Object.keys(remote.media)])];
+    await Promise.all([fresh(), readPc()]);
+    const libs = [...new Set([...clips.keys(), ...pcLib.keys(), ...Object.keys(remote.media)])];
     const list = libs.map((lib) => {
-      const info = remote.media[lib] || {}, c = clips.get(lib);
-      return { lib, title: c?.title || info.title || lib, channel: c?.channel || info.channel || "", credit: c?.credit || info.credit || "",
-        url: c?.url || info.url || "", ms: c?.ms || info.repo?.ms || Math.round((info.duration || 0) * 1000),
-        bytes: c?.bytes || info.repo?.bytes || 0, local: !!c, approved: c ? c.approved !== false : info.approved !== false,
-        at: c?.at || Date.parse(info.repo?.pushed || "") || 0 };
+      const info = remote.media[lib] || {}, c = clips.get(lib), m = pcLib.get(lib) || {};
+      return { lib, title: c?.title || m.title || info.title || lib, channel: c?.channel || m.channel || info.channel || "",
+        credit: c?.credit || m.credit || info.credit || "", url: c?.url || m.url || info.url || "",
+        ms: c?.ms || Math.round((m.duration || 0) * 1000) || info.repo?.ms || Math.round((info.duration || 0) * 1000),
+        bytes: c?.bytes || info.repo?.bytes || 0, local: !!c, pc: !c && pcLib.has(lib),
+        approved: c ? c.approved !== false : (pcLib.has(lib) ? m.approved : info.approved) !== false,
+        at: c?.at || Date.parse(m.added || info.repo?.pushed || "") || 0 };
     });
-    return { connected: !!api, error: api ? lastErr : "", clips: list.sort((a, b) => b.at - a.at) };
+    const error = pcError || (api ? lastErr : "");
+    return { connected: !!api || pcLib.size > 0, error, clips: list.sort((a, b) => b.at - a.at) };
+  }
+  // a clip from the computer's library into this page; false when it is not there
+  async function fetchFromPc(lib) {
+    if (!ctx.pc?.on) return false;
+    if (!pcLib.has(lib)) await readPc();
+    if (!pcLib.has(lib)) return false;
+    await putClip(await withSize(await ctx.pc.clip(lib)));
+    await loadClips();
+    return true;
   }
   async function libraryClip(lib) {
     let c = await getClip(lib);
     if (!c?.blob) {
-      await fresh();
-      if (!remote.media[lib]) return null;
-      await fetchClip(lib);
+      if (!(await fetchFromPc(lib).catch((e) => { console.warn("pc clip", e); return false; }))) {
+        await fresh();
+        if (!remote.media[lib]) return null;
+        await fetchClip(lib);
+      }
       c = await getClip(lib);
     }
     return c ? { ...c, license: c.license || remote.media[lib]?.license || "" } : null;
@@ -406,9 +432,14 @@ export function createStudio(ctx) {
 
   // -- a project from the studio (Claude / the PC) opens in the editor on its take
   async function openProject(p) {
-    const t = (await ctx.allTakes()).find((x) => x.id === p.take);
-    if (!t) { alert("ההקלטה של הפרויקט הזה לא נמצאת בטלפון הזה (" + (p.take || "?") + ")."); return; }
+    let t = (await ctx.allTakes()).find((x) => x.id === p.take);
+    if (!t && ctx.pc?.on && p.take) { // recorded on the phone: the PC has the copy it received
+      const perf = await ctx.pc.take(p.take).catch((e) => { console.warn("pc take", e); return null; });
+      if (perf) t = await ctx.importTake(perf, { id: p.take, name: p.title || "הקלטה מהטלפון" });
+    }
+    if (!t) { alert("ההקלטה של הפרויקט הזה לא נמצאת " + (desk() ? "בדפדפן הזה" : "בטלפון הזה") + " (" + (p.take || "?") + ")."); return; }
     for (const lib of p.media || []) if (!clips.has(lib)) {
+      if (await fetchFromPc(lib).catch(() => false)) continue;
       if (!remote.media[lib]) { alert(`הקליפ ${lib} חסר בסטודיו.`); return; }
       await fetchClip(lib);
     }
@@ -484,6 +515,7 @@ export function createStudio(ctx) {
     if (wanted) paintWanted();
     if (arrived) paintArrived();
     if (api && sending) paintSend();
+    paintPc();
     paintPhone(); // the main way to get a clip (version 12): the "אלירן" app on this phone, no PC
     paintClips();
     if (!api) {
@@ -493,7 +525,7 @@ export function createStudio(ctx) {
     }
     paintProjects();
     paintRequests();
-    paintRequestForm();
+    if (!ctx.pc?.on) paintRequestForm();
     paintSent();
   }
 
@@ -537,9 +569,56 @@ export function createStudio(ctx) {
     c.append(button("✓ הבנתי", () => { arrived = null; paint(); }));
   }
 
+  // "💻 הספרייה במחשב הזה" (version 18): only on a computer (or once connected)
+  const pcForm = { url: "", from: "", to: "", err: "", status: "" };
+  function paintPc() {
+    if (!ctx.pc || (!desk() && !ctx.pc.on)) return;
+    if (!ctx.pc.on) {
+      const c = card("💻 הספרייה במחשב הזה", "כשהסטודיו רץ במחשב: כל הקליפים ב-📚 מדיה בעורך, הורדה ותמלול מיד, בלי GitHub. אם Chrome שואל על גישה למכשיר, לאשר.");
+      const b = button("🔌 לחבר", null, "st-main"), row = mk("div", "chips");
+      b.onclick = run(b, async () => {
+        pcForm.err = "";
+        try { await ctx.pc.connect(); await readPc(); }
+        catch (e) { console.warn("pc connect", e); pcForm.err = "הסטודיו במחשב לא עונה. להריץ python scripts/studio.py serve (או להתחבר מחדש ל-Windows) ולנסות שוב."; }
+      });
+      row.append(b);
+      c.append(row, mk("p", "st-err", pcForm.err));
+      return;
+    }
+    const c = card("💻 הספרייה במחשב הזה", pcError ? "" : `מחובר · ${pcLib.size} קליפים, כולם ב-📚 מדיה בעורך.`);
+    if (pcError) c.append(mk("p", "st-err", pcError + " להפעיל: python scripts/studio.py serve, ואז ⟳."));
+    const url = field("input", pcForm, "url", { type: "url", dir: "ltr", placeholder: "להוריד עכשיו: https://www.youtube.com/watch?v=…", autocomplete: "off" });
+    const from = field("input", pcForm, "from", { dir: "ltr", placeholder: "0:30" }), to = field("input", pcForm, "to", { dir: "ltr", placeholder: "0:50" });
+    from.classList.add("st-time"); to.classList.add("st-time");
+    const times = mk("div", "st-times");
+    times.append(mk("span", "", "מ-"), from, mk("span", "", "עד"), to);
+    const go = button(pcForm.status ? "⬇ מוריד…" : "⬇ להוריד עכשיו", null, "st-main");
+    go.disabled = !!pcForm.status;
+    go.onclick = async () => {
+      pcForm.err = "";
+      const u = pcForm.url.trim(), f = parseTime(pcForm.from), e = parseTime(pcForm.to);
+      if (!/^https?:\/\/\S+$/.test(u)) pcForm.err = "צריך קישור שמתחיל ב-https://";
+      else if (Number.isNaN(f) || Number.isNaN(e)) pcForm.err = "זמן כמו 1:20 או 80";
+      else if (f != null && e != null && e <= f) pcForm.err = "הסוף צריך להיות אחרי ההתחלה";
+      if (pcForm.err) { paint(); return; }
+      pcForm.status = "המחשב מוריד ומתמלל. זה לוקח עד כמה דקות.";
+      go.blur(); paint();
+      try {
+        const lib = await ctx.pc.download(u, pcForm.from.trim(), pcForm.to.trim());
+        await readPc(); await fetchFromPc(lib);
+        Object.assign(pcForm, { url: "", from: "", to: "" });
+        arrived = { ok: true, libs: [lib] };
+      } catch (x) { console.warn("pc download", x); pcForm.err = "ההורדה נכשלה: " + (x.message || x.name); }
+      pcForm.status = "";
+      paint();
+    };
+    const row = mk("div", "chips");
+    row.append(go, button("🗑 נתק", () => { ctx.pc.disconnect(); pcLib = new Map(); pcError = ""; paint(); }));
+    c.append(url, times, row, mk("p", "st-hint", pcForm.status), mk("p", "st-err", pcForm.err));
+  }
   function paintPhone() {
-    const c = card("📱 קליפ מ-YouTube, בטלפון", "ב-YouTube (או כל אתר): שתף ← אלירן, בוחרים התחלה וסוף, ⬇ הורד. האפליקציה מורידה כאן בטלפון, בלי המחשב, ושולחת לכאן (וגם לגלריה, Movies/Eliran).");
-    if (!standalone()) c.append(mk("p", "st-hint", "כדי שהקליפ יגיע לכאן לבד: להתקין את הדף כאפליקציה (ב-Chrome ⋮ ← הוספה למסך הבית / התקנה). בלי זה: 📂 לבחור אותו מהגלריה."));
+    const c = desk() ? card("📂 קליפ מקובץ", "קובץ וידאו מהמחשב (אפשר גם לגרור אותו לדף).") : card("📱 קליפ מ-YouTube, בטלפון", "ב-YouTube (או כל אתר): שתף ← אלירן, בוחרים התחלה וסוף, ⬇ הורד. האפליקציה מורידה כאן בטלפון, בלי המחשב, ושולחת לכאן (וגם לגלריה, Movies/Eliran).");
+    if (!desk() && !standalone()) c.append(mk("p", "st-hint", "כדי שהקליפ יגיע לכאן לבד: להתקין את הדף כאפליקציה (ב-Chrome ⋮ ← הוספה למסך הבית / התקנה). בלי זה: 📂 לבחור אותו מהגלריה."));
     const pick = mk("input"); pick.type = "file"; pick.accept = "video/*"; pick.multiple = true; pick.hidden = true;
     pick.onchange = async () => {
       const files = [...pick.files]; pick.value = "";
@@ -551,9 +630,17 @@ export function createStudio(ctx) {
       } catch (e) { console.error(e); arrived = { ok: false, libs: [] }; }
       await loadClips(); paint();
     };
-    c.append(pick, button("📂 קליפ מהגלריה", () => pick.click()));
+    c.append(pick, button(desk() ? "📂 לבחור קובץ" : "📂 קליפ מהגלריה", () => pick.click()));
   }
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  async function addClips(files) {
+    const libs = [];
+    try {
+      for (const f of files) { const rec = await withSize(localClip(f)); await putClip(rec); libs.push(rec.lib); }
+      arrived = { ok: true, libs };
+    } catch (e) { console.error(e); arrived = { ok: false, libs: [] }; }
+    await loadClips(); open();
+  }
   // the same record as sw.js clipRecord() for a file from another app
   function localClip(f) {
     const now = Date.now();
@@ -637,7 +724,7 @@ export function createStudio(ctx) {
       }
     };
     if (clips.size) {
-      crow.append(mk("span", "st-hint", "🎬 קליפים מהטלפון:"));
+      crow.append(mk("span", "st-hint", desk() ? "🎬 קליפים מכאן:" : "🎬 קליפים מהטלפון:"));
       for (const c of clips.values()) {
         const b = button("", () => {
           const now = chosen();
@@ -714,7 +801,7 @@ export function createStudio(ctx) {
       head.append(mk("b", "st-url", r.url), mk("span", "badge st-" + r.status, STATUS[r.status] || r.status));
       li.append(head, mk("span", "st-meta", iso([when(r.at), r.from || r.to ? `${r.from || "0:00"}–${r.to || "סוף"}` : "", r.by === "phone" ? "" : r.by])));
       if (r.status === "failed" && r.error) li.append(mk("span", "st-err", r.error));
-      if (r.status === "done" && r.lib && remote.media[r.lib]) li.append(mk("span", "st-meta", clips.has(r.lib) ? "✓ הקליפ בטלפון (למטה)" : "הקליפ בסטודיו, למטה"));
+      if (r.status === "done" && r.lib && remote.media[r.lib]) li.append(mk("span", "st-meta", clips.has(r.lib) ? (desk() ? "✓ הקליפ כאן (למטה)" : "✓ הקליפ בטלפון (למטה)") : "הקליפ בסטודיו, למטה"));
       ul.append(li);
     }
     c.append(ul);
@@ -723,23 +810,23 @@ export function createStudio(ctx) {
   function paintClips() {
     const libs = [...new Set([...Object.keys(remote.media), ...clips.keys()])];
     if (!libs.length) return;
-    const c = card("🎬 קליפים", "קליפ בטלפון אפשר לשמור לגלריה ולבחור בעורך (+ רקע ← וידאו). פרויקט מהסטודיו מכניס אותם לבד.");
+    const c = card("🎬 קליפים", desk() ? "קליפ שכבר כאן אפשר לשמור כקובץ ולבחור בעורך (+ רקע ← וידאו). פרויקט מהסטודיו מכניס אותם לבד." : "קליפ בטלפון אפשר לשמור לגלריה ולבחור בעורך (+ רקע ← וידאו). פרויקט מהסטודיו מכניס אותם לבד.");
     const ul = mk("ul", "st-list");
     for (const lib of libs) {
       const info = remote.media[lib] || {}, local = clips.get(lib);
       const li = mk("li"), row = mk("div", "chips");
       const title = mk("b", "", local?.title || info.title || lib);
       if ((local ? local.approved === false : info.approved === false)) title.append(mk("span", "badge st-new", "ממתין לאישור"));
-      li.append(title, mk("span", "st-meta", iso([local?.credit || info.credit, fmt(local?.ms || info.repo?.ms || 0), mb(local?.bytes || info.repo?.bytes || 0), local ? "✓ בטלפון" : "בסטודיו"])));
+      li.append(title, mk("span", "st-meta", iso([local?.credit || info.credit, fmt(local?.ms || info.repo?.ms || 0), mb(local?.bytes || info.repo?.bytes || 0), local ? (desk() ? "✓ כאן" : "✓ בטלפון") : "בסטודיו"])));
       if (local) {
         row.append(button(viewing === lib ? "■ סגור" : "▶ צפה", async () => { viewing = viewing === lib ? null : lib; paint(); }));
         row.append(button("שמור", async () => { const x = await getClip(lib); if (x) ctx.download(x.blob, `${safeName(x.title)}.mp4`); }));
-        row.append(button("🗑 מהטלפון", async () => {
-          if (!confirm(`למחוק את "${local.title}" מהטלפון? הוא נשאר בסטודיו.`)) return;
+        row.append(button(desk() ? "🗑 מהדפדפן" : "🗑 מהטלפון", async () => {
+          if (!confirm(`למחוק את "${local.title}" ${desk() ? "מהדפדפן" : "מהטלפון"}? הוא נשאר בסטודיו.`)) return;
           await delClip(lib); if (viewing === lib) viewing = null; await loadClips(); paint();
         }, "danger"));
       } else if (remote.media[lib]) {
-        const b = button("⇩ הורד לטלפון", null);
+        const b = button(desk() ? "⇩ הורד לכאן" : "⇩ הורד לטלפון", null);
         b.onclick = run(b, () => fetchClip(lib));
         row.append(b);
       }
@@ -843,6 +930,7 @@ export function createStudio(ctx) {
     paint();
     markSeen();
     sync({ quiet: true });
+    if (ctx.pc?.on) readPc().then(paint);
   }
   function close() {
     ui.panel.hidden = true;
@@ -858,7 +946,7 @@ export function createStudio(ctx) {
   function buildSettings(list) {
     const box = mk("section");
     const top = mk("div", "set-top"); top.append(mk("b", "", "🔗 חיבור לסטודיו"));
-    box.append(top, mk("p", "", "הטוקן נשמר רק בדפדפן הזה בטלפון, ונשלח רק ל-GitHub. הוא מאפשר לשלוח הקלטות למחשב ול-Claude ולקבל מהם קליפים ופרויקטים (הריפו הפרטי eliran-studio)."));
+    box.append(top, mk("p", "", "הטוקן נשמר רק בדפדפן הזה" + (desk() ? "" : " בטלפון") + ", ונשלח רק ל-GitHub. הוא מאפשר לשלוח הקלטות למחשב ול-Claude ולקבל מהם קליפים ופרויקטים (הריפו הפרטי eliran-studio)."));
     const status = mk("p", "set-note" + (api ? " ok" : ""), api ? `✓ מחובר (${cfg.repo})` : "עוד לא מחובר.");
     const input = mk("input", "st-input"); input.type = "password"; input.dir = "ltr"; input.autocomplete = "off"; input.spellcheck = false;
     input.placeholder = api ? "להדביק טוקן חדש כדי להחליף" : "github_pat_…";
@@ -881,7 +969,7 @@ export function createStudio(ctx) {
     };
     row.append(save);
     if (api) row.append(button("🗑 נתק", () => {
-      if (!confirm("למחוק את הטוקן מהטלפון? הקלטות וקליפים שכבר כאן נשארים.")) return;
+      if (!confirm("למחוק את הטוקן " + (desk() ? "מהדפדפן הזה" : "מהטלפון") + "? הקלטות וקליפים שכבר כאן נשארים.")) return;
       cfg = { ...cfg, token: "" }; saveCfg(cfg); api = null; clearTimeout(timer);
       remote = emptyRemote();
       buildSettingsAgain(); paint();
@@ -895,5 +983,5 @@ export function createStudio(ctx) {
   // the first check a few seconds after the page opens (not during the camera start)
   if (api) setTimeout(async () => { await loadClips().catch(() => {}); sync({ quiet: true }); }, 4000);
   window.__studio = { sync, open, close, received, editState, get remote() { return remote; }, get state() { return state; }, get clips() { return clips; }, get busy() { return busy; }, cfg: () => cfg };
-  return { open, close, sync, get, openFor, buildSettings, sent: (id) => state.sent[id] || null, loadClips, received, libraryList, libraryClip, musicList, musicTrack };
+  return { addClips, open, close, sync, get, openFor, buildSettings, sent: (id) => state.sent[id] || null, loadClips, received, libraryList, libraryClip, musicList, musicTrack };
 }

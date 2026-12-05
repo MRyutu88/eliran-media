@@ -11,22 +11,22 @@
 // videos (a media item with vid, in the "תמונות" strip) and "📚 מדיה" (search the studio's clips, add one as the
 // background or as a pop-up).
 // Text in Hebrew; values from the take are set with textContent.
-import { readTake, PoseTrack } from "./take.js?v=17";
-import { FaceRig } from "./mapping.js?v=17";
-import { BG } from "./avatar.js?v=17";
+import { readTake, PoseTrack } from "./take.js?v=18";
+import { FaceRig } from "./mapping.js?v=18";
+import { BG } from "./avatar.js?v=18";
 import { newEdit, checkEdit, newId, sceneAt, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS, takeToOut, outToTake, outLength,
-         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval } from "./edit.js?v=17";
-import { cutBuffer, silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=17";
-import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=17";
-import { renderTake, support, SIZES } from "./render.js?v=17";
-import { BodyRig } from "./body.js?v=17";
-import { processVoice, voiceKey } from "./voice.js?v=17";
+         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval } from "./edit.js?v=18";
+import { cutBuffer, silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=18";
+import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=18";
+import { renderTake, support, SIZES } from "./render.js?v=18";
+import { BodyRig } from "./body.js?v=18";
+import { processVoice, voiceKey } from "./voice.js?v=18";
 import { composite, decode, mediaIds, hitImage, hitVideo, shownAt, segAt, videoNeeds, mixAudio, soundKey, layoutOf,
          SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS,
-         sourceFor, releaseIdle } from "./layers.js?v=17";
-import { addMusic, duckRanges, MUSIC_VOL, MUSIC_DUCK, DUCKS } from "./music.js?v=17";
-import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS } from "./text.js?v=17";
-import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=17";
+         sourceFor, releaseIdle } from "./layers.js?v=18";
+import { addMusic, duckRanges, MUSIC_VOL, MUSIC_DUCK, DUCKS } from "./music.js?v=18";
+import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS } from "./text.js?v=18";
+import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=18";
 
 const $ = (id) => document.getElementById(id);
 const fmtT = (ms) => {
@@ -43,6 +43,7 @@ const light = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.sli
 // ctx: {stage, getAudio() -> AudioContext, putTake(rec), storeTake(rec), openResult(rec), say(text, bad),
 //       media: {put(rec), get(id)} (the picked images, videos and music files, app.js "media:<id>"),
 //       library: {list(), get(lib)} (the studio's clips), tracks: {list(), get(id)} (its music) — studio.js,
+//       pc (pc.js, this computer's studio server),
 //       bodySettings (body.js, the current "⚙ הגדרות"), voiceSettings (voice.js), openSettings(), onClose(saved)}
 // Draft: the edit is the take's draft. It is saved on every change (400 ms later) and the bar says so ("✓ נשמר");
 // "שמור וסגור" saves at once and leaves; the takes list shows it under "טיוטות" until it is rendered.
@@ -781,6 +782,25 @@ export function createEditor(ctx) {
     changed(before); sheet();
     flash(`💬 ${words.length} מילים חולקו על הדיבור. אפשר לתקן כל עמוד ברצועת הכתוביות.`);
   }
+  async function transcribeHere() {
+    const s0 = S;
+    if (!S || S.txBusy) return;
+    S.txBusy = true; sheet();
+    try {
+      const tx = await ctx.pc.transcribe(S.data.audio), vs = voiceStart();
+      const words = (tx.words || []).map((w) => ({ w: w.w, t: Math.round(w.t + vs), d: w.d }));
+      if (!words.length) { flash("התמלול לא מצא מילים בהקלטה.", true); return; }
+      s0.rec.transcript = { words, lang: tx.lang || "", model: tx.model || "", at: Date.now() };
+      await ctx.putTake(s0.rec);
+      if (S === s0) flash(`📝 התמלול מוכן (${words.length} מילים).`);
+    } catch (e) {
+      console.warn("transcribe", e);
+      if (S === s0) flash("המחשב לא תמלל: " + (e.message || e.name), true);
+    } finally {
+      s0.txBusy = false;
+      if (S === s0 && S.sel === "subs") sheet();
+    }
+  }
   function subsPanel(body) {
     const subs = S.edit.subs, tx = S.rec.transcript;
     if (tx?.words?.length) {
@@ -791,6 +811,9 @@ export function createEditor(ctx) {
         changed(before); sheet();
         flash("💬 הכתוביות נכנסו. לחיצה על עמוד ברצועה = לתקן מילים.");
       }, "main"]]));
+    } else if (ctx.pc?.on && S.data.audio) {
+      body.append(el("p", "ed-tip", "אין עדיין תמלול להקלטה הזאת."),
+        buttons("במחשב", [[S.txBusy ? "⏳ מתמלל… (עד דקה)" : "🎙 תמלל עכשיו", transcribeHere, "main"]]));
     } else {
       body.append(el("p", "ed-tip", "כתוביות מדויקות מגיעות מהתמלול במחשב: שולחים את ההקלטה לסטודיו (🎞 הקלטות ← 📤 לסטודיו), והמחשב מחזיר לכאן את המילים עם הזמנים. בינתיים אפשר להקליד:"));
     }
@@ -1088,15 +1111,18 @@ export function createEditor(ctx) {
     const t = Math.round(Math.min(S.tv, Math.max(0, S.dur - 500)));
     const got = await pickImage();
     if (!got || !S) return;
+    addImagePop(got, t);
+  };
+  function addImagePop(got, t, at = {}) {
     const bmp = S.bmp.get(got.id), before = snap();
     // as wide as 60% of the frame, but no taller than half of it
     const w = Math.min(0.6, 0.5 * (16 / 9) * bmp.width / bmp.height);
     // PNG/WebP/GIF are often cut-outs with a transparent background: no sticker frame around them by default
     const style = /png|gif|webp/i.test(got.type) ? "plain" : "sticker";
     const m = { id: newId(), t, dur: Math.max(500, Math.min(2000, S.dur - t)), img: got.id, x: 0.5, y: 0.45,
-                w: Math.round(w * 100) / 100, rot: 0, anim: "pop", style, layer: "front" };
+                w: Math.round(w * 100) / 100, rot: 0, anim: "pop", style, layer: "front", ...at };
     S.edit.media.push(m); changed(before); select(m.id);
-  };
+  }
 
   // ---- pop-up video (version 16): a media item with vid; its picture settings are the image's (sheet) -----------
   // item: {id, t, dur, vid, vfrom, vto?, vol, x, y, w, rot, anim, style, layer, lib?, approved?}
@@ -1162,10 +1188,13 @@ export function createEditor(ctx) {
     const extra = { lib, ...(c.approved === false ? { approved: false } : {}) };
     const entry = { title: c.title || lib, channel: c.channel, url: c.url, credit: c.credit, license: c.license, lib };
     if (as === "pop") { addPop(mid, src, extra, entry); return; }
+    addSegment({ vid: mid, vfrom: 0, layout: "full", vol: VOL, ...extra }, entry);
+  }
+  function addSegment(fields, entry = null) {
     const t = Math.round(Math.min(S.tv, Math.max(0, S.dur - 500))), before = snap();
-    const b = { id: newId(), t, color: sceneAt(S.edit, t, stage).bg, fade: 0, vid: mid, vfrom: 0, layout: "full", vol: VOL, ...extra };
+    const b = { id: newId(), t, color: sceneAt(S.edit, t, stage).bg, fade: 0, ...fields };
     S.edit.bg.push(b);
-    credit(entry);
+    if (entry) credit(entry);
     changed(before); select(b.id);
   }
   function libraryPanel(body) {
@@ -1194,7 +1223,7 @@ export function createEditor(ctx) {
         row.dataset.lib = c.lib;
         row.append(el("b", "", (c.approved === false ? "⏳ " : "") + (c.title || c.lib)),
           el("span", "ed-tip", [c.credit || c.channel, c.ms ? fmtT(c.ms).replace(/\.\d$/, "") : "",
-            c.local ? "✓ בטלפון" : `בסטודיו${c.bytes ? ` ${(c.bytes / 1e6).toFixed(1)}MB` : ""}`].filter(Boolean).join(" · ")),
+            c.local ? "✓ כאן" : c.pc ? "💻 בספרייה במחשב" : `בסטודיו${c.bytes ? ` ${(c.bytes / 1e6).toFixed(1)}MB` : ""}`].filter(Boolean).join(" · ")),
           buttons("", [["▭ כרקע", () => addClip(c.lib, "bg")], ["⧉ קופץ", () => addClip(c.lib, "pop")]]));
         list.append(row);
       }
@@ -1223,10 +1252,12 @@ export function createEditor(ctx) {
   function pickAudio() {
     const inp = ui.pickAudio;
     inp.value = "";
-    inp.onchange = async () => {
-      inp.onchange = null;
-      const f = inp.files?.[0], s0 = S;
-      if (!f || !S) return;
+    inp.onchange = () => { inp.onchange = null; if (inp.files?.[0]) useAudio(inp.files[0]); };
+    inp.click();
+  }
+  async function useAudio(f) {
+      const s0 = S;
+      if (!S) return;
       ctx.say("טוען מוזיקה…");
       const ok = await audioOf(f, 48000);
       if (S !== s0) return;
@@ -1237,8 +1268,6 @@ export function createEditor(ctx) {
       if (S !== s0) return;
       ctx.say("");
       setMusic("media:" + id);
-    };
-    inp.click();
   }
   function musicPanel(body) {
     const m = S.edit.music, tr = m && S.track?.id === m.track ? S.track : null;
@@ -1532,6 +1561,63 @@ export function createEditor(ctx) {
     }
   };
 
-  const api = { open, close, tick, drawn, bodyChanged, voiceChanged, flushSave, get active() { return !!S; }, get rendering() { return !!S?.rendering; }, get state() { return S; } };
+  // ---- from the computer: keys, wheel, dropped files (desk.js, version 18) ------------------------------------------
+  function jump(o) {
+    const was = S.playing;
+    pause();
+    seekOut(o, true);
+    if (was && o < outDur()) play();
+    place();
+  }
+  const isVideo = (f) => f.type.startsWith("video/") || /\.(mp4|mov|m4v|webm)$/i.test(f.name);
+  async function drop(files, zone, at) {
+    const s0 = S;
+    if (!S) return;
+    pause();
+    let backgrounds = 0, skipped = 0;
+    for (const f of files) {
+      if (S !== s0) return;
+      const image = f.type.startsWith("image/"), video = !image && isVideo(f), audio = !image && !video && f.type.startsWith("audio/");
+      if (audio) { await useAudio(f); continue; }
+      if (!image && !video) { skipped++; continue; }
+      if (zone === "bg" && backgrounds++) { skipped++; continue; } // one background at a time
+      const got = image ? await addMedia(f) : await addVideo(f);
+      if (!got || S !== s0) continue;
+      const t = Math.round(Math.min(S.tv, Math.max(0, S.dur - 500)));
+      if (zone === "bg") addSegment(image ? { img: got.id, fit: "cover" } : { vid: got.id, vfrom: 0, layout: "full", vol: VOL });
+      else if (image) addImagePop(got, t, at || {});
+      else addPop(got.id, got.src, at || {});
+    }
+    if (skipped) flash(zone === "bg" ? "נכנס רק קובץ אחד כרקע. את השאר אפשר לגרור על Eliran (קופץ)." : "חלק מהקבצים לא נתמכים (תמונה, וידאו או קול).", true);
+  }
+  const cmd = {
+    toggle: () => ui.play.onclick(),
+    jump: (o) => S && jump(o),
+    nudge: (ms) => S && jump(Math.max(0, O(S.tv) + ms)),
+    scroll(px) { if (S) { pause(); seekOut(O(S.tv) + px / S.k); place(); } },
+    zoom(f) { if (S) { S.k = Math.min(0.3, Math.max(0.006, S.k * f)); draw(); } },
+    undo: () => ui.undo.onclick(),
+    // S marks where a cut starts, S again removes from there to the playhead
+    cut() {
+      if (!S) return;
+      if (S.cutA != null) { pause(); addCut(S.cutA, S.tv); return; }
+      select("cuts");
+      S.cutA = Math.round(S.tv);
+      draw(); sheet();
+      flash("⟦ ההתחלה סומנה. לעבור לסוף הקטע ולהקיש S שוב (Esc = ביטול).");
+    },
+    del() {
+      if (!S) return;
+      if (S.cutA != null) { pause(); addCut(S.cutA, S.tv); return; }
+      if (S.sel && S.sel !== "cam0" && S.sel !== "bg0" && !PANELS.includes(S.sel) && kindOf(S.sel) !== "cut") ui.shDel.onclick();
+    },
+    escape() {
+      if (!S) return;
+      if (S.cutA != null) { S.cutA = null; draw(); sheet(); } else if (S.sel) select(null);
+    },
+    drop,
+  };
+
+  const api = { cmd, open, close, tick, drawn, bodyChanged, voiceChanged, flushSave, get active() { return !!S; }, get rendering() { return !!S?.rendering; }, get state() { return S; } };
   return api;
 }

@@ -65,7 +65,7 @@
 //     place of img, vfrom / vto (ms into the video: where it starts and ends), vol (0..1, default 0.5), the rest as for
 //     an image. After the video's end (or vto) its last frame stays, silent, until t + dur.
 // A new optional field = same version; a changed meaning = a new version (readers refuse newer versions).
-import { BG } from "./avatar.js?v=17";
+import { BG } from "./avatar.js?v=18";
 
 export const EDIT_VERSION = 2;
 export const SUB_STYLE = { font: "rubik", color: "#FFF6EE", hot: "#FFD23F", size: 0.075, y: 0.52, words: 4 };
