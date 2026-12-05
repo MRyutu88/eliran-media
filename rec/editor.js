@@ -4,17 +4,17 @@
 // and the strips move under it: drag to scrub, tap a block to edit it below the strips, drag a selected block to move
 // it. The edit (edit.js) is saved with the take on every change; "רנדר" makes the video offline (render.js).
 // Text in Hebrew; values from the take are set with textContent.
-import { readTake, PoseTrack } from "./take.js?v=11";
-import { FaceRig } from "./mapping.js?v=11";
-import { BG } from "./avatar.js?v=11";
-import { newEdit, checkEdit, newId, sceneAt, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS } from "./edit.js?v=11";
-import { renderTake, support, SIZES } from "./render.js?v=11";
-import { BodyRig } from "./body.js?v=11";
-import { processVoice, voiceKey } from "./voice.js?v=11";
+import { readTake, PoseTrack } from "./take.js?v=12";
+import { FaceRig } from "./mapping.js?v=12";
+import { BG } from "./avatar.js?v=12";
+import { newEdit, checkEdit, newId, sceneAt, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS } from "./edit.js?v=12";
+import { renderTake, support, SIZES } from "./render.js?v=12";
+import { BodyRig } from "./body.js?v=12";
+import { processVoice, voiceKey } from "./voice.js?v=12";
 import { composite, decode, mediaIds, hitImage, hitVideo, shownAt, segAt, videoNeeds, mixAudio, soundKey, layoutOf,
-         SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS } from "./layers.js?v=11";
-import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS } from "./text.js?v=11";
-import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=11";
+         SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS } from "./layers.js?v=12";
+import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS } from "./text.js?v=12";
+import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=12";
 
 const $ = (id) => document.getElementById(id);
 const fmtT = (ms) => {

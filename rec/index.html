@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#16101C">
-<link rel="icon" href="data:,">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
 <title>אלירן · הקלטה</title>
 <!-- Phone recording page (docs/phone_recording.md). GitHub Pages of the public repo eliran-media: only code lives here.
      The VRM is picked from the phone and kept in this browser's IndexedDB; it is never uploaded anywhere.
@@ -77,7 +79,7 @@
            padding: calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom)); z-index: 6; }
   #takes header, #studio header { padding: 0; }
   #takes-close, #st-close { margin-inline-start: auto; padding: 8px 14px; }
-  /* studio panel (studio.js, version 11) */
+  /* studio panel (studio.js, version 11; the phone route and the shared clips: version 12) */
   #st-sync { padding: 8px 12px; }
   #st-note { margin: 0; } #st-note.bad { color: var(--raspberry); font-weight: 600; }
   #st-body { overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 10px; }
@@ -106,6 +108,9 @@
   .st-video { width: 100%; max-height: 40dvh; border-radius: 10px; background: #000; }
   .st-progress { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--dim); }
   .st-progress b { display: block; height: 10px; border-radius: 999px; background: var(--card); overflow: hidden; }
+  .st-more summary { cursor: pointer; font-weight: 700; font-size: 15px; padding: 4px 0; }
+  .st-more[open] summary { margin-bottom: 8px; }
+  .st-more > div { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
   .st-progress i { display: block; height: 100%; width: 0; background: var(--hot); transition: width .2s; }
   .set-head { flex-wrap: wrap; }
   #takes-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 10px; }
@@ -353,7 +358,7 @@
 <!-- REC_VERSION: bump it here, in app.js and in every local import ("?v=") on each publish (docs/phone_recording.md,
      "Updates and the phone's cache"). GitHub Pages lets the phone cache each file for 10 minutes; mixed old/new files
      crashed the page on "טוען…" (25.11). -->
-<meta name="rec-version" content="11">
+<meta name="rec-version" content="12">
 <script>
   // Boot guard: if the page code fails to load or crashes before it starts, say so (with a fresh reload) instead of
   // "טוען…" forever.
@@ -376,6 +381,6 @@
     setTimeout(function () { fail("לקח יותר מדי זמן, אולי אין אינטרנט"); }, 40000);
   })();
 </script>
-<script type="module" src="app.js?v=11" onerror="__recBootFail('קובץ חסר')"></script>
+<script type="module" src="app.js?v=12" onerror="__recBootFail('קובץ חסר')"></script>
 </body>
 </html>

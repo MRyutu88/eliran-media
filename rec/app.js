@@ -3,20 +3,20 @@
 // (play, share, save, delete) -> "נגן מחדש" drives Eliran from the file, and can record that to a new video ->
 // "ערוך" opens the timeline editor on the take (editor.js), which renders the edit offline to an MP4 (render.js).
 // Text in Hebrew; values from files are set with textContent.
-import { createStage } from "./avatar.js?v=11";
-import { createTracker } from "./tracking.js?v=11";
-import { FaceRig } from "./mapping.js?v=11";
-import { startRecording, pickType, frameDrawn } from "./recorder.js?v=11";
-import { TakeWriter, readTake, createReplay, EXT } from "./take.js?v=11";
-import { createEditor } from "./editor.js?v=11";
-import { mediaIds } from "./layers.js?v=11";
-import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=11";
-import { createStudio } from "./studio.js?v=11";
-import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=11";
+import { createStage } from "./avatar.js?v=12";
+import { createTracker } from "./tracking.js?v=12";
+import { FaceRig } from "./mapping.js?v=12";
+import { startRecording, pickType, frameDrawn } from "./recorder.js?v=12";
+import { TakeWriter, readTake, createReplay, EXT } from "./take.js?v=12";
+import { createEditor } from "./editor.js?v=12";
+import { mediaIds } from "./layers.js?v=12";
+import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=12";
+import { createStudio } from "./studio.js?v=12";
+import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=12";
 
 // Must match <meta name="rec-version"> in index.html. A different value = the phone mixed cached files from two
 // versions: reload once with a fresh URL (index.html then comes fresh and asks for matching files).
-const REC_VERSION = "11";
+const REC_VERSION = "12";
 if (document.querySelector('meta[name="rec-version"]')?.content !== REC_VERSION) {
   const key = "rec-reload-" + REC_VERSION;
   if (!sessionStorage.getItem(key)) {
@@ -867,6 +867,17 @@ ui.setReset.onclick = () => {
 
 // ---- the studio ("🎬 סטודיו", studio.js): send takes, ask the PC for clips, get clips and projects back ----------------
 const studio = createStudio({ idb, allTakes, putTake, putMedia, getMedia, openEditor: (t) => openEditor(t), openSettings, download, say });
+
+// The service worker (sw.js, version 12) = the Web Share Target of manifest.webmanifest: "שתף ← חדר ההקלטה" stores the
+// video as a studio clip and opens this page with ?shared=<lib>; the studio panel shows it. Nothing else is cached.
+if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("./sw.js").catch((e) => console.warn("sw", e));
+{
+  const shared = new URLSearchParams(location.search).get("shared");
+  if (shared != null) {
+    history.replaceState(null, "", location.pathname); // a refresh does not show it again
+    studio.received(shared).catch((e) => console.warn("shared", e));
+  }
+}
 
 function openEditor(t) {
   if (!stage.vrm || liveRec) return;

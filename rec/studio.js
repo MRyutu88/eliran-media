@@ -1,8 +1,11 @@
-// The studio on the phone (version 11, docs/studio.md "The studio repo"): the private GitHub repo eliran-studio is
+// The studio on the phone (version 12, docs/studio.md "The studio repo"): the private GitHub repo eliran-studio is
 // the mailbox between this page, the PC (scripts/studio_sync.py) and Claude. From here:
 //   - "📤 לסטודיו" on a take: inbox/<req>/ = take.eliperf + voice.<ext> + attached files + request.json (notes, links,
 //     markers, the take's edit, opId).
-//   - "⬇ להוריד קליפ": requests/<req>.json {url, from, to}; the PC downloads it and answers in the same file
+//   - clips from this phone (version 12, the main way): the "אלירן" Android app (android/) downloads a section on the
+//     phone and shares it to the installed page; sw.js stores it as "studio:clip:<lib>" and opens ?shared=<lib>
+//     (received()). "📂 קליפ מהגלריה" stores a picked video the same way.
+//   - "💻 אם המחשב דלוק" (the fallback): requests/<req>.json {url, from, to}; the PC downloads it and answers in the same file
 //     (status working/done/failed, lib), with the cut 720p clip in media/<lib>/.
 //   - clips and projects come back into IndexedDB ("files" store, keys "studio:clip:<lib>", no database upgrade, and
 //     app.js gcMedia only drops "media:" keys). A project opens in the editor on its take: the clips it uses are
@@ -10,7 +13,7 @@
 // Git Data API only (blobs, trees, commits, refs): GitHub refuses blobs over ~40 MB, so a file over PART is stored as
 // <path>.000, .001, ... and joined when read (scripts/studio_sync.py does the same). The token (fine-grained, Contents
 // read/write on eliran-studio only) is kept in this browser's localStorage and goes only to api.github.com.
-import { readTake, EXT } from "./take.js?v=11";
+import { readTake, EXT } from "./take.js?v=12";
 
 const CFG_KEY = "eliran-studio", STATE_KEY = "eliran-studio-state";
 const REPO = "MRyutu88/eliran-studio", API = "https://api.github.com", PART = 32 * 2 ** 20;
@@ -148,6 +151,7 @@ export function createStudio(ctx) {
   let remote = { head: null, tree: null, requests: [], media: {}, projects: [], received: new Set(), at: 0 };
   let clips = new Map(); // lib -> local clip record (without the blob)
   let sending = null, busy = false, timer = null, lastErr = "", progress = null, viewing = null, viewUrl = null;
+  let arrived = null; // {ok, libs}: what came in by a share / the gallery, shown on top until "✓ הבנתי"
   const jsonCache = new Map(); // blob sha -> parsed JSON (immutable)
 
   const saveState = () => localStorage.setItem(STATE_KEY, JSON.stringify(state));
@@ -309,7 +313,7 @@ export function createStudio(ctx) {
 
   // The panel is rebuilt on every change (a sync every minute too), so what the user types lives here, and a
   // rebuild waits while a field of the panel has the focus.
-  const form = { url: "", from: "", to: "", note: "", err: "" };
+  const form = { url: "", from: "", to: "", note: "", err: "", open: false };
   let sendForm = null; // {notes, links, files: File[], withEdit} for `sending`
   let paintLater = false;
   const typing = () => { const a = document.activeElement; return ui.body.contains(a) && (a.tagName === "INPUT" || a.tagName === "TEXTAREA"); };
@@ -334,21 +338,79 @@ export function createStudio(ctx) {
     ui.note.textContent = !api ? "" : busy ? "⟳ בודק בסטודיו…" : remote.at ? `מחובר ל-${cfg.repo.split("/")[1]} · נבדק ${when(remote.at)}` : "";
     ui.note.classList.toggle("bad", !!lastErr);
     if (lastErr) ui.note.textContent = "⚠ " + lastErr;
-    if (!api) {
-      const c = card("🔗 עוד לא מחובר לסטודיו", "הסטודיו מחבר את הטלפון למחשב ול-Claude דרך הריפו הפרטי eliran-studio. מדביקים פעם אחת את הטוקן ב-⚙ הגדרות ← 🔗 סטודיו.");
-      c.append(button("🔗 לחבר עכשיו", () => ctx.openSettings("studio"), "st-main"));
-      return;
-    }
     if (progress) {
       const p = mk("div", "st-progress"); p.append(mk("span"), mk("b")); p.querySelector("b").append(mk("i"));
       ui.body.append(p); paintProgress();
     }
-    if (sending) paintSend();
-    paintRequestForm();
-    paintRequests();
+    if (arrived) paintArrived();
+    if (api && sending) paintSend();
+    paintPhone(); // the main way to get a clip (version 12): the "אלירן" app on this phone, no PC
     paintClips();
+    if (!api) {
+      const c = card("🔗 עוד לא מחובר לסטודיו", "הסטודיו מחבר את הטלפון למחשב ול-Claude דרך הריפו הפרטי eliran-studio: לשלוח הקלטות, לקבל פרויקטים. מדביקים פעם אחת את הטוקן ב-⚙ הגדרות ← 🔗 סטודיו.");
+      c.append(button("🔗 לחבר עכשיו", () => ctx.openSettings("studio")));
+      return;
+    }
     paintProjects();
+    paintRequests();
+    paintRequestForm();
     paintSent();
+  }
+
+  // -- a clip that came in by "שתף ← חדר ההקלטה" (sw.js) or from the gallery
+  function paintArrived() {
+    const c = card(arrived.ok ? "✓ הקליפ הגיע" : "⚠ הקליפ לא נשמר", arrived.ok
+      ? "הוא שמור בטלפון (למטה, ב-🎬 קליפים). פרויקט מהסטודיו מכניס אותו לבד; בעורך: \"שמור\" ואז + רקע ← וידאו."
+      : "השיתוף הגיע בלי קובץ וידאו, או שהשמירה בטלפון נכשלה. לנסות שוב מהאפליקציה (📲), או 📂 מהגלריה.");
+    for (const lib of arrived.libs) { const x = clips.get(lib); if (x) c.append(mk("b", "", x.title)); }
+    c.append(button("✓ הבנתי", () => { arrived = null; paint(); }));
+  }
+
+  function paintPhone() {
+    const c = card("📱 קליפ מ-YouTube, בטלפון", "ב-YouTube (או כל אתר): שתף ← אלירן, בוחרים התחלה וסוף, ⬇ הורד. האפליקציה מורידה כאן בטלפון, בלי המחשב, ושולחת לכאן (וגם לגלריה, Movies/Eliran).");
+    if (!standalone()) c.append(mk("p", "st-hint", "כדי שהקליפ יגיע לכאן לבד: להתקין את הדף כאפליקציה (ב-Chrome ⋮ ← הוספה למסך הבית / התקנה). בלי זה: 📂 לבחור אותו מהגלריה."));
+    const pick = mk("input"); pick.type = "file"; pick.accept = "video/*"; pick.multiple = true; pick.hidden = true;
+    pick.onchange = async () => {
+      const files = [...pick.files]; pick.value = "";
+      if (!files.length) return;
+      const libs = [];
+      try {
+        for (const f of files) { const rec = await withSize(localClip(f)); await putClip(rec); libs.push(rec.lib); }
+        arrived = { ok: true, libs };
+      } catch (e) { console.error(e); arrived = { ok: false, libs: [] }; }
+      await loadClips(); paint();
+    };
+    c.append(pick, button("📂 קליפ מהגלריה", () => pick.click()));
+  }
+  const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  // the same record as sw.js clipRecord() for a file from another app
+  function localClip(f) {
+    const now = Date.now();
+    return { lib: "phone_" + now.toString(36) + Math.random().toString(36).slice(2, 6), blob: f, type: f.type || "video/mp4",
+      title: (f.name || "קליפ").replace(/\.[^.]+$/, "").slice(0, 200), channel: "", credit: "", url: "", approved: true, ms: 0, w: 0, h: 0, at: now, from: "gallery" };
+  }
+  // ms/w/h from the video itself, for clips that came without them
+  function withSize(rec) {
+    if (rec.ms && rec.w) return Promise.resolve(rec);
+    return new Promise((resolve) => {
+      const v = document.createElement("video"), url = URL.createObjectURL(rec.blob);
+      const done = () => { URL.revokeObjectURL(url); resolve(rec); };
+      v.preload = "metadata"; v.muted = true;
+      v.onloadedmetadata = () => { if (Number.isFinite(v.duration)) rec.ms = Math.round(v.duration * 1000); rec.w = v.videoWidth; rec.h = v.videoHeight; done(); };
+      v.onerror = done; setTimeout(done, 8000);
+      v.src = url;
+    });
+  }
+  // the page opened with ?shared=<lib>,… (sw.js): show what came, fill in a missing size
+  async function received(list) {
+    const libs = list === "error" || list === "none" ? [] : list.split(",").filter((l) => /^[\w.-]+$/.test(l));
+    for (const lib of libs) {
+      const x = await getClip(lib).catch(() => null);
+      if (x && !(x.ms && x.w)) await putClip(await withSize(x));
+    }
+    await loadClips();
+    arrived = { ok: libs.some((l) => clips.has(l)), libs };
+    open();
   }
 
   function paintSend() {
@@ -384,8 +446,16 @@ export function createStudio(ctx) {
     c.append(notes, links, row, files, fileNote, actions);
   }
 
+  // the fallback (version 12): ask the PC, when it is on
   function paintRequestForm() {
-    const c = card("⬇ להוריד קליפ", "המחשב מוריד (כשהוא דלוק) ושולח לכאן קטע חתוך וקטן, 720p. התחלה וסוף לא חובה.");
+    const c = card("");
+    c.replaceChildren();
+    const det = mk("details", "st-more"); det.open = form.open || !!form.url || !!form.err;
+    det.ontoggle = () => { form.open = det.open; };
+    det.append(mk("summary", "", "💻 אם המחשב דלוק: לבקש ממנו להוריד"));
+    c.append(det);
+    const body = mk("div", "st-card-body");
+    det.append(mk("p", "st-hint", "המחשב מוריד (כשהוא דלוק) ושולח לכאן קטע חתוך וקטן, 720p. התחלה וסוף לא חובה."), body);
     const url = field("input", form, "url", { type: "url", dir: "ltr", placeholder: "https://www.youtube.com/watch?v=…", autocomplete: "off" });
     const from = field("input", form, "from", { dir: "ltr", placeholder: "0:30", inputMode: "numeric" });
     const to = field("input", form, "to", { dir: "ltr", placeholder: "0:50", inputMode: "numeric" });
@@ -404,7 +474,7 @@ export function createStudio(ctx) {
       Object.assign(form, { url: "", from: "", to: "", note: "" });
       schedule();
     });
-    c.append(url, times, note, mk("p", "st-err", form.err), go);
+    body.append(url, times, note, mk("p", "st-err", form.err), go);
   }
 
   const STATUS = { new: "⏳ ממתין למחשב", working: "⬇ המחשב מוריד…", done: "✓ מוכן", failed: "✗ נכשל" };
@@ -562,6 +632,6 @@ export function createStudio(ctx) {
 
   // the first check a few seconds after the page opens (not during the camera start)
   if (api) setTimeout(async () => { await loadClips().catch(() => {}); sync({ quiet: true }); }, 4000);
-  window.__studio = { sync, open, close, get remote() { return remote; }, get state() { return state; }, get clips() { return clips; }, get busy() { return busy; }, cfg: () => cfg };
-  return { open, close, sync, buildSettings, sent: (id) => state.sent[id] || null, loadClips };
+  window.__studio = { sync, open, close, received, get remote() { return remote; }, get state() { return state; }, get clips() { return clips; }, get busy() { return busy; }, cfg: () => cfg };
+  return { open, close, sync, buildSettings, sent: (id) => state.sent[id] || null, loadClips, received };
 }
