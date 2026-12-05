@@ -3,8 +3,8 @@
 // top of everything in every editor and render frame (layers.js composite). The words come from the transcript (the
 // PC's Whisper through the studio repo, or a project), or are typed and spread over the speech (spreadWords).
 // Pages and layout are plain functions, so Node tests run them; drawing needs a 2D context.
-import { FONTS } from "./text.js?v=13";
-import { SUB_STYLE } from "./edit.js?v=13";
+import { FONTS } from "./text.js?v=14";
+import { SUB_STYLE, isCut, takeToOut } from "./edit.js?v=14";
 
 const GAP_MS = 700;   // a pause longer than this starts a new page
 const HOLD_MS = 350;  // a page stays this long after its last word (unless the next one starts first)
@@ -19,12 +19,18 @@ const words = (subs) => [...(subs?.words || [])].filter((x) => String(x.w || "")
 // The pages: [{i, from, to, show, words: [{w, t, d, ref}]}] (ref = the word object in subs.words, for editing).
 // A page ends after `style.words` words, at a pause over GAP_MS, or after a word that ends a sentence (. ? ! …).
 // show = until when it stays: HOLD_MS after its last word, cut short by the next page.
-export function subPages(subs) {
-  const st = subStyle(subs), max = Math.max(1, st.words | 0), list = words(subs), pages = [];
+// edit (optional, version 14) = the edit whose cuts apply: a word the output (almost) never plays is left out (a cut
+// mistake must not stay in its line; kept < 150 ms, or under half a short word), and a pause is measured on the output
+// clock (a cut silence is no pause). A typed word spread over the speech can span a cut and still be heard: it stays.
+export function subPages(subs, edit = null) {
+  const cut = edit?.cuts?.length ? edit : null, out = (t) => (cut ? takeToOut(cut, t) : t);
+  const st = subStyle(subs), max = Math.max(1, st.words | 0), pages = [];
+  const heard = (x) => { const k = out(x.t + x.d) - out(x.t); return k > 0 ? k >= Math.min(150, x.d / 2) : !isCut(cut, x.t); };
+  const list = words(subs).filter((x) => !cut || heard(x));
   let cur = null;
   list.forEach((x) => {
     const prev = cur?.words[cur.words.length - 1];
-    const brk = !cur || cur.words.length >= max || x.t - (prev.t + prev.d) > GAP_MS || /[.?!…]["'”׳״]?$/.test(prev.w);
+    const brk = !cur || cur.words.length >= max || out(x.t) - out(prev.t + prev.d) > GAP_MS || /[.?!…]["'”׳״]?$/.test(prev.w);
     if (brk) { cur = { i: pages.length, from: x.t, to: x.t + x.d, words: [] }; pages.push(cur); }
     cur.words.push({ ...x, ref: x });
     cur.to = Math.max(cur.to, x.t + x.d);
@@ -59,31 +65,44 @@ export function spreadWords(text, ranges) {
 // ---- drawing ------------------------------------------------------------------------------------------------
 const HEB = /[֐-׿יִ-ﭏ]/, LAT = /[A-Za-zÀ-ɏ]/;
 const dirOf = (w) => (HEB.test(w) ? "rtl" : LAT.test(w) ? "ltr" : null); // numbers and signs follow the page
+const CLOSE = /[.,:;!?…"'”׳״]+$/; // signs that end a word (and close a sentence)
 // The words in visual order with their x (left edge) and width: runs of the other direction stay in their own order.
-// meas(word) -> width. -> {items: [{word, x, wd}], width}
+// A word against the page direction gives its closing signs to the page ("Zootopia 2." in a Hebrew page: the period
+// lands after the whole English run, on its left, as in typed text); a word with no letters ("2.") follows the page.
+// meas(text) -> width. -> {items: [{word, text, dir, x, wd}], width, dir} (a word can give two items, both `word`).
 export function layoutLine(list, meas, space) {
   const pageDir = list.map((x) => dirOf(x.w)).find(Boolean) || "rtl";
-  const runs = [];
+  const pieces = [];
   for (const x of list) {
-    const d = dirOf(x.w) || pageDir, last = runs[runs.length - 1];
-    if (last && last.dir === d && d !== pageDir) last.words.push(x); // a run against the page direction stays together
-    else runs.push({ dir: d, words: [x] });
+    const d = dirOf(x.w) || pageDir, m = d !== pageDir ? x.w.match(CLOSE) : null;
+    if (m && m.index > 0) pieces.push({ word: x, text: x.w.slice(0, m.index), dir: d }, { word: x, text: m[0], dir: pageDir, glue: true });
+    else pieces.push({ word: x, text: x.w, dir: d });
   }
-  const wd = new Map(list.map((x) => [x, meas(x.w)]));
-  const runW = (r) => r.words.reduce((s, x) => s + wd.get(x), 0) + space * (r.words.length - 1);
-  const width = runs.reduce((s, r) => s + runW(r), 0) + space * (runs.length - 1);
+  const runs = [];
+  for (const p of pieces) {
+    p.wd = meas(p.text);
+    const last = runs[runs.length - 1];
+    if (last && last.dir === p.dir && p.dir !== pageDir) last.pieces.push(p); // a run against the page direction stays together
+    else runs.push({ dir: p.dir, pieces: [p] });
+  }
+  const gap = (p, i) => (i === 0 || p.glue ? 0 : space);
+  const runW = (r) => r.pieces.reduce((s, p, i) => s + p.wd + gap(p, i), 0);
+  const runGap = (r, i) => (i === 0 || r.pieces[0].glue ? 0 : space);
+  const width = runs.reduce((s, r, i) => s + runW(r) + runGap(r, i), 0);
   const items = [];
   let edge = pageDir === "rtl" ? width : 0; // runs go from the page's start edge
-  for (const r of runs) {
+  runs.forEach((r, ri) => {
+    edge += pageDir === "rtl" ? -runGap(r, ri) : runGap(r, ri);
     const rw = runW(r), left = pageDir === "rtl" ? edge - rw : edge;
     let x = r.dir === "rtl" ? left + rw : left; // inside a run: its own direction
-    for (const word of r.words) {
-      const w = wd.get(word);
-      if (r.dir === "rtl") { x -= w; items.push({ word, x, wd: w }); x -= space; } else { items.push({ word, x, wd: w }); x += w + space; }
-    }
-    edge = pageDir === "rtl" ? left - space : left + rw + space;
-  }
-  return { items, width };
+    r.pieces.forEach((p, i) => {
+      const item = { word: p.word, text: p.text, dir: p.dir, wd: p.wd };
+      if (r.dir === "rtl") { x -= gap(p, i) + p.wd; item.x = x; } else { x += gap(p, i); item.x = x; x += p.wd; }
+      items.push(item);
+    });
+    edge = pageDir === "rtl" ? left : left + rw;
+  });
+  return { items, width, dir: pageDir };
 }
 
 // Draws the subtitle page of take time t into g (w x h output pixels): Rubik (or the style's font) in the style color
@@ -91,7 +110,7 @@ export function layoutLine(list, meas, space) {
 export function drawSubs(g, w, h, edit, t, pages) {
   const subs = edit.subs;
   if (!subs?.words?.length) return;
-  const p = pageAt(subs, t, pages);
+  const p = pageAt(subs, t, pages || subPages(subs, edit));
   if (!p) return;
   const st = subStyle(subs), font = FONTS[st.font] || FONTS.rubik;
   let F = Math.max(8, st.size * w);
@@ -105,15 +124,15 @@ export function drawSubs(g, w, h, edit, t, pages) {
   }
   const x0 = (w - lay.width) / 2, y = st.y * h;
   g.textBaseline = "middle"; g.textAlign = "left"; g.lineJoin = "round"; g.direction = "ltr";
-  for (const { word, x, wd } of lay.items) {
+  for (const { word, text, dir, x, wd } of lay.items) {
     const hot = t >= word.t && t < word.t + Math.max(word.d, 1), cx = x0 + x + wd / 2, k = hot ? 1.08 : 1;
     g.save();
     g.translate(cx, y); g.scale(k, k);
-    g.direction = dirOf(word.w) === "rtl" ? "rtl" : "ltr"; g.textAlign = "center";
+    g.direction = dir; g.textAlign = "center"; // a sign-only word ("2.") in the page's direction: ".2" in Hebrew
     g.lineWidth = F * 0.2; g.strokeStyle = INK;
-    g.strokeText(word.w, 0, F * 0.03);
+    g.strokeText(text, 0, F * 0.03);
     g.fillStyle = hot ? st.hot : st.color;
-    g.fillText(word.w, 0, F * 0.03);
+    g.fillText(text, 0, F * 0.03);
     g.restore();
   }
   g.restore();

@@ -1,4 +1,4 @@
-// The studio on the phone (version 12, docs/studio.md "The studio repo"): the private GitHub repo eliran-studio is
+// The studio on the phone (version 14, docs/studio.md "The studio repo"): the private GitHub repo eliran-studio is
 // the mailbox between this page, the PC (scripts/studio_sync.py) and Claude. From here:
 //   - "📤 לסטודיו" on a take: inbox/<req>/ = take.eliperf + voice.<ext> + attached files + request.json (notes, links,
 //     markers, the take's edit, opId).
@@ -9,13 +9,19 @@
 //     (status working/done/failed, lib), with the cut 720p clip in media/<lib>/.
 //   - the transcript of a sent take (version 13): the PC transcribes its voice and puts inbox/<req>/transcript.json
 //     (words on the take clock); sync() stores it on the take (ctx.setTranscript) for "💬 כתוביות" in the editor.
+//   - "✨ ערוך לי" (version 14, docs/studio.md "Claude as editor"): the send card's main button sends the take with
+//     want "edit" (or inbox/<req>/want.json for a take sent before). The PC transcribes, cuts the silences, downloads
+//     the links and runs Claude; inbox/<req>/edit.json tells how it goes (prep / working / done + project / failed),
+//     shown on the sent take, and the project comes back like any other. With the PC off: "☁ ערוך בענן" writes
+//     inbox/<req>/cloud.json (a cloud routine fires on that push; only when config.json says cloudEdit) or
+//     "🤖 פתח בקלוד" copies a sentence and opens claude.ai/code.
 //   - clips and projects come back into IndexedDB ("files" store, keys "studio:clip:<lib>", no database upgrade, and
 //     app.js gcMedia only drops "media:" keys). A project opens in the editor on its take: the clips it uses are
 //     copied into "media:<id>" entries first.
 // Git Data API only (blobs, trees, commits, refs): GitHub refuses blobs over ~40 MB, so a file over PART is stored as
 // <path>.000, .001, ... and joined when read (scripts/studio_sync.py does the same). The token (fine-grained, Contents
 // read/write on eliran-studio only) is kept in this browser's localStorage and goes only to api.github.com.
-import { readTake, EXT } from "./take.js?v=13";
+import { readTake, EXT } from "./take.js?v=14";
 
 const CFG_KEY = "eliran-studio", STATE_KEY = "eliran-studio-state";
 const REPO = "MRyutu88/eliran-studio", API = "https://api.github.com", PART = 32 * 2 ** 20;
@@ -150,7 +156,9 @@ export function createStudio(ctx) {
   const ui = { panel: document.getElementById("studio"), body: document.getElementById("st-body"), note: document.getElementById("st-note"),
     sync: document.getElementById("st-sync"), close: document.getElementById("st-close"), btn: document.getElementById("studio-btn") };
   let cfg = loadCfg(), api = cfg.token ? makeApi(cfg) : null, state = loadState();
-  let remote = { head: null, tree: null, requests: [], media: {}, projects: [], received: new Set(), transcripts: new Map(), at: 0 };
+  const emptyRemote = () => ({ head: null, tree: null, requests: [], media: {}, projects: [], received: new Set(), transcripts: new Map(),
+    edits: new Map(), clouds: new Set(), wants: new Set(), config: {}, at: 0 });
+  let remote = emptyRemote();
   let clips = new Map(); // lib -> local clip record (without the blob)
   let sending = null, busy = false, timer = null, lastErr = "", progress = null, viewing = null, viewUrl = null;
   let arrived = null; // {ok, libs}: what came in by a share / the gallery, shown on top until "✓ הבנתי"
@@ -177,6 +185,8 @@ export function createStudio(ctx) {
       if (head.commit !== remote.head) {
         const tree = await api.tree(head);
         const requests = [], media = {}, projects = [], received = new Set(), transcripts = new Map();
+        const edits = new Map(), clouds = new Set(), wants = new Set(), mine = new Set(Object.values(state.sent).map((s) => s.req));
+        let config = {};
         for (const [p, e] of Object.entries(tree)) {
           let m;
           if (/^requests\/[\w.-]+\.json$/.test(p)) requests.push(await readJson(e.sha));
@@ -184,10 +194,14 @@ export function createStudio(ctx) {
           else if (/^projects\/[\w.-]+\/project\.json$/.test(p)) projects.push(await readJson(e.sha));
           else if ((m = /^inbox\/([\w.-]+)\/received\.json$/.exec(p))) received.add(m[1]);
           else if ((m = /^inbox\/([\w.-]+)\/transcript\.json$/.exec(p))) transcripts.set(m[1], e.sha);
+          else if ((m = /^inbox\/([\w.-]+)\/edit\.json$/.exec(p)) && mine.has(m[1])) edits.set(m[1], await readJson(e.sha));
+          else if ((m = /^inbox\/([\w.-]+)\/cloud\.json$/.exec(p))) clouds.add(m[1]);
+          else if ((m = /^inbox\/([\w.-]+)\/want\.json$/.exec(p))) wants.add(m[1]);
+          else if (p === "config.json") config = (await readJson(e.sha)) || {};
         }
         requests.sort((a, b) => (b.at || 0) - (a.at || 0));
         projects.sort((a, b) => (b.updated || 0) - (a.updated || 0));
-        remote = { head: head.commit, tree, requests, media, projects, received, transcripts, at: Date.now() };
+        remote = { head: head.commit, tree, requests, media, projects, received, transcripts, edits, clouds, wants, config, at: Date.now() };
       } else remote.at = Date.now();
       lastErr = "";
       await loadClips();
@@ -215,7 +229,8 @@ export function createStudio(ctx) {
     clearTimeout(timer);
     if (!api) return;
     const waiting = remote.requests.some((r) => state.requests[r.id] && (r.status === "new" || r.status === "working"))
-      || Object.keys(state.requests).some((id) => !remote.requests.find((r) => r.id === id) && Date.now() - state.requests[id].at < 86_400_000);
+      || Object.keys(state.requests).some((id) => !remote.requests.find((r) => r.id === id) && Date.now() - state.requests[id].at < 86_400_000)
+      || Object.values(state.sent).some((s) => editState(s).waiting && Date.now() - (s.asked || s.at) < 6 * 3_600_000);
     if (!ui.panel.hidden || waiting) timer = setTimeout(() => sync({ quiet: true }), POLL_MS);
   }
 
@@ -235,7 +250,7 @@ export function createStudio(ctx) {
   }
 
   // -- sending a take
-  async function sendTake(t, { notes, links, withEdit, files }) {
+  async function sendTake(t, { notes, links, withEdit, files, want = null }) {
     const req = newId("i"), items = [{ name: `take.${EXT}`, blob: t.perf, type: "application/octet-stream" }];
     let audioStartMs = null; // where the voice starts on the take clock (the PC shifts the transcript by it)
     try {
@@ -254,11 +269,11 @@ export function createStudio(ctx) {
     for (const it of items) Object.assign(changes, await api.write(`inbox/${req}/${it.name}`, it.blob, (n) => { done += n; progress = { ...progress, done }; paintProgress(); }));
     const meta = { format: "eliran-studio-inbox", version: 1, id: req, kind: "take", by: "phone", at: Date.now(),
       take: { id: t.id, name: t.name, ms: t.ms, at: t.at, videoType: t.videoType, dets: t.dets, audioStartMs }, opId: t.opId || null,
-      notes, links, markers: t.edit?.markers || [], edit: withEdit && t.edit ? t.edit : null,
+      notes, links, markers: t.edit?.markers || [], edit: withEdit && t.edit ? t.edit : null, ...(want ? { want } : {}),
       files: items.map((x) => ({ name: x.name, bytes: x.blob.size, type: x.type, ...(x.orig ? { orig: x.orig } : {}) })) };
     changes[`inbox/${req}/request.json`] = await api.putBlob(new Blob([JSON.stringify(meta, null, 1)], { type: "application/json" }));
     await api.commit(changes, `phone: take "${t.name}"`);
-    state.sent[t.id] = { req, at: Date.now(), name: t.name };
+    state.sent[t.id] = { req, at: Date.now(), name: t.name, ...(want ? { want, asked: Date.now() } : {}) };
     saveState();
     progress = null;
     return req;
@@ -275,6 +290,40 @@ export function createStudio(ctx) {
     remote.requests.unshift(body);
     remote.head = null; // the next sync re-reads the tree
     return id;
+  }
+
+  // -- "✨ ערוך לי" (version 14): asking for an edit, the cloud, and what the sent take shows
+  async function putJson(path, obj, message) {
+    const sha = await api.putBlob(new Blob([JSON.stringify(obj, null, 1)], { type: "application/json" }));
+    await api.commit({ [path]: sha }, message);
+    remote.head = null; // the next sync re-reads the tree
+  }
+  async function askEdit(s, note = "") {
+    await putJson(`inbox/${s.req}/want.json`, { format: "eliran-studio-want", version: 1, id: s.req, want: "edit", note, at: Date.now() }, `phone: edit ${s.req}`);
+    s.want = "edit"; s.asked = Date.now(); saveState();
+  }
+  async function askCloud(s) {
+    await putJson(`inbox/${s.req}/cloud.json`, { format: "eliran-studio-cloud", version: 1, id: s.req, at: Date.now() }, `phone: edit ${s.req} in the cloud`);
+    s.cloud = Date.now(); saveState();
+  }
+  // the sentence for a claude.ai/code session (environment "Eliran"), copied in the tap itself (clipboard needs the gesture)
+  function openClaude(s) {
+    const text = `ערוך את בקשת הסטודיו ${s.req} ("${s.name}"): Follow routines/edit_video.md, start with python scripts/studio.py edit-prep ${s.req}`;
+    navigator.clipboard?.writeText(text).catch(() => {});
+    window.open("https://claude.ai/code", "_blank", "noopener");
+    ctx.say?.("📋 המשפט הועתק. בסשן חדש של הפרויקט Eliran מדביקים ושולחים.");
+    setTimeout(() => ctx.say?.(""), 6000);
+  }
+  // where the edit of a sent take is: {want, st (edit.json), project, waiting, cloud}
+  function editState(s) {
+    const st = remote.edits.get(s.req) || null;
+    const want = s.want === "edit" || remote.wants.has(s.req);
+    const asked = s.asked || s.at;
+    const stale = st && (st.updated || 0) < asked - 5000 && st.status !== "prep" && st.status !== "working"; // asked again after it
+    const cur = stale ? null : st;
+    const project = cur?.status === "done" ? remote.projects.find((p) => p.id === cur.project) || remote.projects.find((p) => p.inbox === s.req) : null;
+    return { want, st: cur, project, cloud: remote.clouds.has(s.req) || !!s.cloud,
+             waiting: want && (!cur || cur.status === "prep" || cur.status === "working") };
   }
 
   // -- a project from the studio (Claude / the PC) opens in the editor on its take
@@ -443,19 +492,23 @@ export function createStudio(ctx) {
       eb.setAttribute("aria-pressed", String(f.withEdit));
       row.append(eb);
     }
-    const send = button("📤 שלח", null, "st-main");
-    send.onclick = run(send, async () => {
+    const go = (want) => async () => {
       const list = f.links.split(/\s+/).map((x) => x.trim()).filter((x) => /^https?:\/\//.test(x));
-      await sendTake(t, { notes: f.notes.trim(), links: list, withEdit: f.withEdit, files: f.files });
+      await sendTake(t, { notes: f.notes.trim(), links: list, withEdit: f.withEdit, files: f.files, want });
       sending = null; sendForm = null;
-      ctx.say?.("✓ נשלח לסטודיו. המחשב יאסוף את זה כשהוא דלוק.");
-      setTimeout(() => ctx.say?.(""), 3500);
+      ctx.say?.(want ? "✓ נשלח. כשהמחשב דלוק הוא מכין הכל ו-Claude עורך; הפרויקט יחזור לכאן." : "✓ נשלח לסטודיו. המחשב יאסוף את זה כשהוא דלוק.");
+      setTimeout(() => ctx.say?.(""), 4500);
       remote.head = null;
       sync({ quiet: true });
-    });
+    };
+    // version 14: "✨ ערוך לי" is the main way: the PC transcribes, cuts the silences, gets the links, and Claude edits
+    const edit = button("✨ ערוך לי", null, "st-main"), send = button("📤 רק לשלוח", null);
+    edit.onclick = run(edit, go("edit"));
+    send.onclick = run(send, go(null));
     const actions = mk("div", "chips");
-    actions.append(send, button("ביטול", () => { sending = null; sendForm = null; paint(); }));
-    c.append(notes, links, row, files, fileNote, actions);
+    actions.append(edit, send, button("ביטול", () => { sending = null; sendForm = null; paint(); }));
+    c.append(notes, links, row, files, fileNote, actions,
+      mk("p", "st-hint", "✨ ערוך לי: המחשב מתמלל, חותך שתיקות ומוריד את הקישורים שבסמנים, ו-Claude עורך: חיתוך טעויות, קליפים בסמנים, כותרת, כתוביות. קליפים ש-Claude מצא בעצמו ממתינים לאישור שלך. הדעה תמיד שלך."));
   }
 
   // the fallback (version 12): ask the PC, when it is on
@@ -551,6 +604,7 @@ export function createStudio(ctx) {
       const title = mk("b", "", p.title || p.id);
       if (!state.opened[p.id]) title.append(mk("span", "badge", "חדש"));
       li.append(title, mk("span", "st-meta", iso([when(p.updated || 0), p.by, `${(p.media || []).length} קליפים`])));
+      if (p.summary) li.append(mk("p", "st-sum", p.summary));
       const b = button("✂ פתח בעורך", null, "st-main");
       b.onclick = run(b, () => openProject(p));
       row.append(b);
@@ -571,9 +625,45 @@ export function createStudio(ctx) {
       head.append(mk("b", "", s.name || s.req), mk("span", "badge " + (got ? "done" : "st-new"), got ? "✓ הגיע למחשב" : "⏳ עוד לא נאסף"));
       if (s.tx) head.append(mk("span", "badge done", "📝 תמלול בעורך"));
       li.append(head, mk("span", "st-meta", when(s.at)));
+      paintEdit(li, s, got);
       ul.append(li);
     }
     c.append(ul);
+  }
+
+  // the edit of one sent take (version 14): ask, wait, the result, a failure, the cloud when the PC is off
+  function paintEdit(li, s, got) {
+    const e = editState(s), row = mk("div", "chips"), where = (st) => (st.by === "cloud" ? "בענן" : "במחשב");
+    const box = mk("div", "st-edit");
+    if (!e.want) {
+      const b = button("✨ ערוך לי", null);
+      b.onclick = run(b, async () => { await askEdit(s); ctx.say?.("✓ ביקשתי עריכה."); setTimeout(() => ctx.say?.(""), 3000); sync({ quiet: true }); });
+      row.append(b);
+    } else if (e.st?.status === "prep" || e.st?.status === "working") {
+      box.append(mk("span", "badge st-new", `⏳ ${e.st.note || "בעבודה"} (${where(e.st)})`));
+    } else if (e.st?.status === "done") {
+      box.append(mk("span", "badge done", "✨ ערוך"));
+      if (e.st.note) box.append(mk("p", "st-sum", e.st.note));
+      if (e.project) { const b = button("✂ פתח בעורך", null, "st-main"); b.onclick = run(b, () => openProject(e.project)); row.append(b); }
+    } else if (e.st?.status === "failed") {
+      box.append(mk("span", "badge st-failed", "✗ העריכה נכשלה"), mk("p", "st-sum", e.st.error || ""));
+      const b = button("✨ נסה שוב", null);
+      b.onclick = run(b, async () => { await askEdit(s); sync({ quiet: true }); });
+      row.append(b);
+    } else {
+      box.append(mk("span", "badge st-new", e.cloud ? "☁ נשלח לענן, מחכה ל-Claude" : got ? "⏳ ממתין לעריכה" : "✨ ממתין למחשב"));
+    }
+    // the PC did not take it (off?): the cloud, while nothing is working on it
+    if (e.want && !got && !(e.st && (e.st.status === "prep" || e.st.status === "working" || e.st.status === "done")) && !(e.cloud && !e.st)) {
+      box.append(mk("p", "st-hint", "המחשב כבוי? אפשר לערוך בענן, בלי הורדות מ-YouTube (קליפים מאפליקציית אלירן כן עוברים)."));
+      if (remote.config?.cloudEdit) {
+        const b = button("☁ ערוך בענן", null);
+        b.onclick = run(b, async () => { await askCloud(s); if (e.st?.status === "failed") await askEdit(s); sync({ quiet: true }); });
+        row.append(b);
+      } else row.append(button("🤖 פתח בקלוד", () => openClaude(s)));
+    }
+    if (row.childElementCount) box.append(row);
+    if (box.childElementCount) li.append(box);
   }
 
   // new for the chip: projects not opened yet + clips of own requests that arrived and were not seen in the panel
@@ -634,7 +724,7 @@ export function createStudio(ctx) {
     if (api) row.append(button("🗑 נתק", () => {
       if (!confirm("למחוק את הטוקן מהטלפון? הקלטות וקליפים שכבר כאן נשארים.")) return;
       cfg = { ...cfg, token: "" }; saveCfg(cfg); api = null; clearTimeout(timer);
-      remote = { head: null, tree: null, requests: [], media: {}, projects: [], received: new Set(), at: 0 };
+      remote = emptyRemote();
       buildSettingsAgain(); paint();
     }, "danger"));
     box.append(input, row, status);
@@ -645,6 +735,6 @@ export function createStudio(ctx) {
 
   // the first check a few seconds after the page opens (not during the camera start)
   if (api) setTimeout(async () => { await loadClips().catch(() => {}); sync({ quiet: true }); }, 4000);
-  window.__studio = { sync, open, close, received, get remote() { return remote; }, get state() { return state; }, get clips() { return clips; }, get busy() { return busy; }, cfg: () => cfg };
+  window.__studio = { sync, open, close, received, editState, get remote() { return remote; }, get state() { return state; }, get clips() { return clips; }, get busy() { return busy; }, cfg: () => cfg };
   return { open, close, sync, buildSettings, sent: (id) => state.sent[id] || null, loadClips, received };
 }

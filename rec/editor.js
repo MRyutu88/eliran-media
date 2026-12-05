@@ -8,20 +8,20 @@
 // (O() / T() convert). Playback plays the output (the cut sound, cuts.js). Clips Claude suggested (approved: false)
 // show "⏳" until the user approves or rejects them; the render leaves them out.
 // Text in Hebrew; values from the take are set with textContent.
-import { readTake, PoseTrack } from "./take.js?v=13";
-import { FaceRig } from "./mapping.js?v=13";
-import { BG } from "./avatar.js?v=13";
+import { readTake, PoseTrack } from "./take.js?v=14";
+import { FaceRig } from "./mapping.js?v=14";
+import { BG } from "./avatar.js?v=14";
 import { newEdit, checkEdit, newId, sceneAt, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS, takeToOut, outToTake, outLength,
-         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval } from "./edit.js?v=13";
-import { cutBuffer, silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=13";
-import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=13";
-import { renderTake, support, SIZES } from "./render.js?v=13";
-import { BodyRig } from "./body.js?v=13";
-import { processVoice, voiceKey } from "./voice.js?v=13";
+         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval } from "./edit.js?v=14";
+import { cutBuffer, silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=14";
+import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=14";
+import { renderTake, support, SIZES } from "./render.js?v=14";
+import { BodyRig } from "./body.js?v=14";
+import { processVoice, voiceKey } from "./voice.js?v=14";
 import { composite, decode, mediaIds, hitImage, hitVideo, shownAt, segAt, videoNeeds, mixAudio, soundKey, layoutOf,
-         SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS } from "./layers.js?v=13";
-import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS } from "./text.js?v=13";
-import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=13";
+         SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS } from "./layers.js?v=14";
+import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS } from "./text.js?v=14";
+import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=14";
 
 const $ = (id) => document.getElementById(id);
 const fmtT = (ms) => {
@@ -70,7 +70,7 @@ export function createEditor(ctx) {
     S = { rec, data, edit, pose: new PoseTrack(data, rig, body), dur: data.header.durationMs, tv: 0, k: 0.06,
           playing: false, sel: null, undo: [], buffer: null, raw: null, voiceKey: null, src: null, rendering: false,
           bmp: new Map(), thumbs: new Map(), videos: new Map(), sounds: new Map(), mix: null, mixKey: null, notes: new Map(),
-          outMix: null, outKey: null, pages: subPages(edit.subs), cutA: null, silLevel: "normal", subText: "" };
+          outMix: null, outKey: null, pages: subPages(edit.subs, edit), cutA: null, silLevel: "normal", subText: "" };
     await loadMedia(mediaIds(edit));
     await Promise.race([loadFonts(), new Promise((r) => setTimeout(r, 4000))]); // local files; a slow one draws later
     if (data.audio) {
@@ -157,7 +157,7 @@ export function createEditor(ctx) {
     if (snapshot) { S.undo.push(snapshot); if (S.undo.length > 50) S.undo.shift(); }
     S.edit.updated = Date.now();
     if (isCut(S.edit, S.tv)) S.tv = Math.min(S.dur, T(O(S.tv))); // the playhead never rests inside a cut part
-    S.pages = subPages(S.edit.subs);
+    S.pages = subPages(S.edit.subs, S.edit);
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flushSave, 400);
     showSaved("dirty");

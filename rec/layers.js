@@ -7,10 +7,10 @@
 // the caller has set to the right time first (videoNeeds: the editor asks without waiting, the render waits).
 // Layouts per segment: "full" (the video on the whole frame, Eliran over it), "split" (video in the top half, Eliran in
 // the bottom half on the segment color), "corner" (a small window in front of Eliran, dragged like an image).
-import { BG } from "./avatar.js?v=13";
-import { drawVideo } from "./video.js?v=13";
-import { textCanvas, charCount, REF } from "./text.js?v=13";
-import { drawSubs } from "./subs.js?v=13";
+import { BG } from "./avatar.js?v=14";
+import { drawVideo } from "./video.js?v=14";
+import { textCanvas, charCount, REF } from "./text.js?v=14";
+import { drawSubs } from "./subs.js?v=14";
 
 export const MAX_SIDE = 2048; // decode size cap: enough for 1080x1920 with the slow zoom, small enough for a phone
 export const ANIMS = { pop: "צץ", slide: "החלקה", fade: "הופעה", cut: "חיתוך" };
@@ -263,7 +263,7 @@ function drawImages(g, w, h, edit, t, bitmaps, layer, sel) {
 
 // One frame: background (color, image or video), images behind, Eliran (gl = the WebGL canvas, any size, 9:16; the
 // bottom half in "split"), the corner video, images in front, texts, subtitles. opts.sel = the id of an image or background
-// segment to mark (editor preview only); opts.pages = subs.js subPages(edit.subs), so they are not grouped every frame.
+// segment to mark (editor preview only); opts.pages = subs.js subPages(edit.subs, edit), so they are not grouped every frame.
 // videos = Map id -> VideoSource (version 8).
 export function composite(g, w, h, edit, t, gl, bitmaps, opts = {}, videos = null) {
   const at = segAt(edit, t), q = smooth(at.p);

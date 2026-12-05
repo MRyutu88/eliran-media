@@ -60,7 +60,7 @@
 //              and the render leaves it out until it is approved. Absent or true = approved (the user's own clips).
 //              setClipApproval() approves or rejects by media id; withoutPending() is the edit the render uses.
 // A new optional field = same version; a changed meaning = a new version (readers refuse newer versions).
-import { BG } from "./avatar.js?v=13";
+import { BG } from "./avatar.js?v=14";
 
 export const EDIT_VERSION = 2;
 export const SUB_STYLE = { font: "rubik", color: "#FFF6EE", hot: "#FFD23F", size: 0.075, y: 0.52, words: 4 };

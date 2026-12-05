@@ -11,13 +11,13 @@
 // that wait for approval are left out (edit.js withoutPending), subtitles are drawn (subs.js), and the MP4 is written
 // as Blob parts (moov at the end) instead of one ArrayBuffer, so a 5-minute take does not hold the file in memory.
 import { Muxer, StreamTarget } from "mp4-muxer";
-import { sceneAt, applyScene, outToTake, outLength, withoutPending } from "./edit.js?v=13";
-import { cutBuffer } from "./cuts.js?v=13";
-import { subPages } from "./subs.js?v=13";
-import { processVoice } from "./voice.js?v=13";
-import { composite, mixAudio, videoNeeds } from "./layers.js?v=13";
-import { audioOf } from "./video.js?v=13";
-import { loadFonts } from "./text.js?v=13";
+import { sceneAt, applyScene, outToTake, outLength, withoutPending } from "./edit.js?v=14";
+import { cutBuffer } from "./cuts.js?v=14";
+import { subPages } from "./subs.js?v=14";
+import { processVoice } from "./voice.js?v=14";
+import { composite, mixAudio, videoNeeds } from "./layers.js?v=14";
+import { audioOf } from "./video.js?v=14";
+import { loadFonts } from "./text.js?v=14";
 
 const PHYS_DT = 1 / 60, SETTLE = 90; // physics step; steps at the start pose before frame 0 so the hat is at rest
 const CUT_SETTLE = 30; // at a cut (version 13) the hat starts again from rest and settles at the new pose
@@ -60,7 +60,7 @@ export async function renderTake({ stage, pose, edit: draft, take, opts, voice, 
   const [w, h] = SIZES[opts.size] || SIZES["720"], fps = opts.fps || 30, ss = opts.ss || 1;
   const edit = withoutPending(draft); // pending clips (approved: false) never go into the video
   const takeMs = take.header.durationMs, durationMs = outLength(edit, takeMs);
-  const frames = Math.max(1, Math.round(durationMs / 1000 * fps)), pages = subPages(edit.subs);
+  const frames = Math.max(1, Math.round(durationMs / 1000 * fps)), pages = subPages(edit.subs, edit);
   const bitrate = Math.round((w * h * fps) * (fps > 30 ? 0.12 : 0.16)); // ~8.8 Mbps 720p60, ~10 Mbps 1080p30
   const vcfg = await pickVideoConfig(w, h, fps, bitrate);
   if (!vcfg) throw new Error("no-h264");

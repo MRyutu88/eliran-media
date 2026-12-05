@@ -103,6 +103,9 @@
   .st-row b { flex: 1; min-width: 0; }
   .st-url { direction: ltr; text-align: left; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .st-meta { color: var(--dim); font-size: 13px; }
+  .st-edit { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+  .st-edit .badge { align-self: flex-start; }
+  .st-sum { margin: 0; font-size: 13px; line-height: 1.45; white-space: pre-line; }
   .badge.st-new, .badge.st-working { background: var(--card); color: var(--hot); box-shadow: inset 0 0 0 1px var(--hot); }
   .badge.st-done { background: var(--ok); } .badge.st-failed { background: var(--raspberry); color: #fff; }
   .st-video { width: 100%; max-height: 40dvh; border-radius: 10px; background: #000; }
@@ -381,7 +384,7 @@
 <!-- REC_VERSION: bump it here, in app.js and in every local import ("?v=") on each publish (docs/phone_recording.md,
      "Updates and the phone's cache"). GitHub Pages lets the phone cache each file for 10 minutes; mixed old/new files
      crashed the page on "טוען…" (25.11). -->
-<meta name="rec-version" content="13">
+<meta name="rec-version" content="14">
 <script>
   // Boot guard: if the page code fails to load or crashes before it starts, say so (with a fresh reload) instead of
   // "טוען…" forever.
@@ -404,6 +407,6 @@
     setTimeout(function () { fail("לקח יותר מדי זמן, אולי אין אינטרנט"); }, 40000);
   })();
 </script>
-<script type="module" src="app.js?v=13" onerror="__recBootFail('קובץ חסר')"></script>
+<script type="module" src="app.js?v=14" onerror="__recBootFail('קובץ חסר')"></script>
 </body>
 </html>
