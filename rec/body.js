@@ -15,7 +15,7 @@
 // It runs on a fixed 1/60 s step, so it acts the same at any frame rate and the editor/offline render can compute it
 // over a whole take (take.js PoseTrack) with the same code. Write order every frame: FaceRig.writeBones() (neck/head),
 // then BodyRig.write() (overwrites the spine, adds to neck/head, sets chest/arms and the model's offset/scale).
-import { ARM_DOWN, ELBOW } from "./avatar.js?v=21";
+import { ARM_DOWN, ELBOW } from "./avatar.js?v=22";
 
 export const STEP_MS = 1000 / 60;
 const DT = STEP_MS / 1000, TAU = Math.PI * 2, D2R = Math.PI / 180;
@@ -183,22 +183,60 @@ export class BodyRig {
 }
 
 // ---- presets ("פריסטים" at the top of "🕺 תנועה", kept in localStorage; "ייצא" / "ייבא" a JSON file as a backup) ----
-// {version: 1, active: name | null, list: [{name, at, body}]}. active = the preset last applied or saved; the sheet
-// marks it changed ("•") when the current settings differ from it.
+// {version: 1, active: name | null, list: [{name, at, body}], deleted: [{name, at}]}. active = the preset last applied
+// or saved (per browser, never synced); the sheet marks it changed ("•") when the current settings differ from it.
+// at = when that preset last changed here. deleted = names deleted or renamed away, so a sync does not bring them back.
+// Sync (version 22, studio.js syncPresets): the studio repo keeps presets.json = sharedPresets(); every browser with
+// the studio token merges it with its own by name, the newest `at` wins (an entry or a deletion).
 const PKEY = "eliran-rec-presets";
 export const PRESET_FILE = "eliran-rec-presets";
+const GRAVE_DAYS = 180, GRAVE_MAX = 100;
+const pname = (n) => (typeof n === "string" ? n.trim().slice(0, 40) : "");
 export function checkPresets(p) {
-  const out = { version: 1, active: null, list: [] };
-  if (!p || typeof p !== "object" || !Array.isArray(p.list)) return out;
-  for (const x of p.list) {
-    if (!x || typeof x.name !== "string" || !x.name.trim()) continue;
-    const name = x.name.trim().slice(0, 40);
-    if (out.list.some((y) => y.name === name)) continue;
+  const out = { version: 1, active: null, list: [], deleted: [] };
+  if (!p || typeof p !== "object") return out;
+  for (const x of Array.isArray(p.list) ? p.list : []) {
+    const name = pname(x?.name);
+    if (!name || out.list.some((y) => y.name === name)) continue;
     out.list.push({ name, at: Number(x.at) || Date.now(), body: checkSettings(x.body) });
   }
+  const old = Date.now() - GRAVE_DAYS * 86_400_000, graves = new Map();
+  for (const x of Array.isArray(p.deleted) ? p.deleted : []) {
+    const name = pname(x?.name), at = Number(x?.at) || 0;
+    if (name && at > old && at > (graves.get(name) || 0)) graves.set(name, at);
+  }
+  out.deleted = [...graves].map(([name, at]) => ({ name, at })).sort((a, b) => a.at - b.at).slice(-GRAVE_MAX);
   out.active = out.list.some((y) => y.name === p.active) ? p.active : null;
   return out;
 }
 export function loadPresets() { try { return checkPresets(JSON.parse(localStorage.getItem(PKEY))); } catch { return checkPresets(null); } }
 export function savePresets(p) { try { localStorage.setItem(PKEY, JSON.stringify(p)); return true; } catch { return false; } }
+// a deleted or renamed-away name: remembered so the other devices drop it too
+export function buryPreset(p, name) {
+  p.deleted = (p.deleted || []).filter((d) => d.name !== name);
+  p.deleted.push({ name, at: Date.now() });
+}
+// What goes to the studio repo (no `active`: each browser keeps its own).
+export function sharedPresets(p) {
+  const c = checkPresets(p);
+  return { format: PRESET_FILE, version: 1, list: c.list, deleted: c.deleted };
+}
+export const samePresets = (a, b) => JSON.stringify(checkPresets(a)) === JSON.stringify(checkPresets(b));
+// Merge this browser's presets with the repo's: per name the newest change wins (an entry or a deletion; a tie between
+// two entries goes to the larger body JSON, so both devices agree). Order: this browser's, then the new ones.
+export function mergePresets(mine, theirs) {
+  const a = checkPresets(mine), b = checkPresets(theirs);
+  const best = new Map(); // name -> {at, entry | null}
+  const key = (e) => (e ? JSON.stringify(e.body) : "");
+  const offer = (name, at, entry) => {
+    const cur = best.get(name);
+    if (!cur || at > cur.at || (at === cur.at && (entry && !cur.entry || (entry && cur.entry && key(entry) > key(cur.entry))))) best.set(name, { at, entry });
+  };
+  for (const p of [...a.list, ...b.list]) offer(p.name, p.at, p);
+  for (const d of [...a.deleted, ...b.deleted]) offer(d.name, d.at, null);
+  const names = [...a.list.map((p) => p.name), ...b.list.map((p) => p.name).filter((n) => !a.list.some((p) => p.name === n))];
+  const list = names.map((n) => best.get(n).entry).filter(Boolean);
+  const deleted = [...best].filter(([, v]) => !v.entry).map(([name, v]) => ({ name, at: v.at }));
+  return checkPresets({ active: a.active, list, deleted });
+}
 export const sameSettings = (a, b) => JSON.stringify(checkSettings(a)) === JSON.stringify(checkSettings(b));

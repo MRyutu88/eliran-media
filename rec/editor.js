@@ -11,25 +11,26 @@
 // videos (a media item with vid, in the "תמונות" strip) and "📚 מדיה" (search the studio's clips, add one as the
 // background or as a pop-up).
 // Text in Hebrew; values from the take are set with textContent.
-import { readTake, PoseTrack } from "./take.js?v=21";
-import { FaceRig } from "./mapping.js?v=21";
-import { BG } from "./avatar.js?v=21";
+import { readTake, PoseTrack } from "./take.js?v=22";
+import { FaceRig } from "./mapping.js?v=22";
+import { BG } from "./avatar.js?v=22";
 import { newEdit, checkEdit, newId, sceneAt, sceneOut, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS, takeToOut, outToTake, outLength,
-         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval, seedEdit, allCuts, moveItems } from "./edit.js?v=21";
-import { seqOf, outView } from "./seq.js?v=21";
-import { joinsOf, setJoin, JOIN_STYLES, SWAP_DIRS } from "./joins.js?v=21";
-import { silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=21";
-import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=21";
-import { renderTake, support, SIZES } from "./render.js?v=21";
-import { BodyRig } from "./body.js?v=21";
-import { processVoice, voiceKey } from "./voice.js?v=21";
+         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval, seedEdit, allCuts, moveItems } from "./edit.js?v=22";
+import { seqOf, outView } from "./seq.js?v=22";
+import { joinsOf, setJoin, JOIN_STYLES, SWAP_DIRS } from "./joins.js?v=22";
+import { silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=22";
+import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=22";
+import { renderTake, support, SIZES } from "./render.js?v=22";
+import { BodyRig } from "./body.js?v=22";
+import { processVoice, voiceKey } from "./voice.js?v=22";
 import { composite, decode, mediaIds, hitImage, hitVideo, shownAt, segAt, videoNeeds, mixAudio, soundKey, layoutOf,
          SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS,
-         sourceFor, releaseIdle } from "./layers.js?v=21";
-import { addMusic, duckRanges, MUSIC_VOL, MUSIC_DUCK, DUCKS } from "./music.js?v=21";
-import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS, CAT_STYLES, gateY } from "./text.js?v=21";
-import { CATS, DEFAULT_CAT, gradOf, gradColor, gradCss, colorsOf, videoCat } from "./look.js?v=21";
-import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=21";
+         sourceFor, releaseIdle } from "./layers.js?v=22";
+import { addMusic, duckRanges, MUSIC_VOL, MUSIC_DUCK, DUCKS } from "./music.js?v=22";
+import { IDLES, TEXT_IDLES, AMTS, BURSTS, AMBS } from "./fx.js?v=22";
+import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS, CAT_STYLES, gateY } from "./text.js?v=22";
+import { CATS, DEFAULT_CAT, gradOf, gradColor, gradCss, colorsOf, videoCat } from "./look.js?v=22";
+import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=22";
 
 const $ = (id) => document.getElementById(id);
 const fmtT = (ms) => {
@@ -390,7 +391,7 @@ export function createEditor(ctx) {
     item(ROW.camera, "cam0", 0, Math.min(keys[0]?.t ?? dur, 1500), "פתיחה: " + camName(edit.cam0), "#8f63c2", "#fff");
     for (const key of keys) item(ROW.camera, key.id, key.t, key.t + (key.move || 0), `${camName(key)}${key.move ? "" : " ✂"}`, "#C77DFF");
     // effects
-    for (const e of edit.effects) item(ROW.effects, e.id, e.t, e.t + e.dur, EFFECTS[e.type]?.name + (e.dir && (e.type === "enter" || e.type === "exit") ? " " + DIRS[e.dir] : ""), "#FF8FCF");
+    for (const e of edit.effects) item(ROW.effects, e.id, e.t, e.t + e.dur, EFFECTS[e.type]?.name + (e.dir && (e.type === "enter" || e.type === "exit") ? " " + DIRS[e.dir] : ""), EFFECTS[e.type]?.screen ? "#FFB86B" : "#FF8FCF"); // version 22: screen effects in peach
     // background: segments to the next change
     const bgs = [...edit.bg].sort((a, b) => a.t - b.t);
     const segs = [{ id: "bg0", t: 0, color: edit.bg0, grad: edit.bg0grad, img: edit.bg0img, vid: edit.bg0vid, layout: edit.bg0layout, vto: edit.bg0vto }, ...bgs];
@@ -838,6 +839,21 @@ export function createEditor(ctx) {
     if (val) wrap.append(val);
     return wrap;
   }
+  // Version 22 (fx.js): the exit, the motion while on screen and the particle bursts of an image or text, folded under
+  // one heading so the sheet stays short on a phone (it stays open across redraws).
+  function motionFields(it, isText) {
+    const d = el("details", "ed-more");
+    d.open = !!S.fxOpen;
+    d.ontoggle = () => { S.fxOpen = d.open; };
+    const set = (k, none) => (v) => { if (v === none || v == null) delete it[k]; else it[k] = v; };
+    d.append(el("summary", "", "✨ תנועה ואפקטים"),
+      chips("יציאה", [[null, "כמו הכניסה"], ...Object.entries(ANIMS)], it.out ?? null, (v) => { set("out", null)(v); if (v === "slide" && !it.dir) it.dir = "right"; }),
+      chips("בזמן שעל המסך", Object.entries(isText ? TEXT_IDLES : IDLES), it.idle || "none", set("idle", "none")));
+    if (it.idle && it.idle !== "none") d.append(chips("חוזק התנועה", AMTS, it.idleAmt || 1, set("idleAmt", 1)));
+    d.append(chips("פרטיקלס בכניסה", Object.entries(BURSTS), it.pin || "none", set("pin", "none")),
+      chips("פרטיקלס ביציאה", Object.entries(BURSTS), it.pout || "none", set("pout", "none")));
+    return d;
+  }
   function sheet() {
     const id = S.sel, it = find(id);
     if (!it) { select(null); return; }
@@ -893,13 +909,14 @@ export function createEditor(ctx) {
       body.append(
         chips("כניסה", Object.entries(ANIMS), it.anim, (v) => { it.anim = v; if (v === "slide" && !it.dir) it.dir = "right"; }),
       );
-      if (it.anim === "slide") body.append(chips("כיוון", Object.entries(SLIDE_DIRS), it.dir, (v) => { it.dir = v; }));
+      if (it.anim === "slide" || it.out === "slide") body.append(chips("כיוון", Object.entries(SLIDE_DIRS), it.dir, (v) => { it.dir = v; }));
       body.append(
         chips("מיקום", Object.entries(SPOTS).map(([k, v]) => [k, v.name]), spot, (v) => { it.x = SPOTS[v].x; it.y = SPOTS[v].y; }),
         slider("גודל", 0.1, 1.2, 0.01, it.w, (v) => { it.w = v; }, ["קטן", "גדול"]),
         slider("סיבוב", -30, 30, 1, it.rot || 0, (v) => { it.rot = v; }, ["↺", "↻"]),
         chips("סגנון", [["plain", "רגיל"], ["sticker", "סטיקר"]], it.style, (v) => { it.style = v; }),
         chips("שכבה", [["front", "לפני אלירן"], ["back", "מאחורי אלירן"]], it.layer === "back" ? "back" : "front", (v) => { it.layer = v; }),
+        motionFields(it, false),
         el("p", "ed-tip", `אפשר גם לגרור את ${it.vid ? "הווידאו" : "התמונה"} על המסך, ולצבוט בשתי אצבעות כדי לשנות את הגודל.`),
         waitFor(it),
       );
@@ -940,6 +957,9 @@ export function createEditor(ctx) {
         row.append(b);
       }
       body.append(wrap);
+      // version 22: the live background (fx.js), for this segment until the next change
+      body.append(chips("רקע חי", Object.entries(AMBS), it.amb || "none", (v) => { if (v === "none") { it.amb = undefined; it.ambAmt = undefined; } else it.amb = v; }));
+      if (it.amb) body.append(chips("עוצמה", AMTS, it.ambAmt || 1, (v) => { it.ambAmt = v === 1 ? undefined : v; }));
       if (!fixed) body.append(chips("מעבר", [[0, "חיתוך"], [300, "0.3 ש׳"], [1000, "1 ש׳"]], it.fade, (v) => { it.fade = v; }));
     }
   }
@@ -1493,7 +1513,7 @@ export function createEditor(ctx) {
     // PNG/WebP/GIF are often cut-outs with a transparent background: no sticker frame around them by default
     const style = /png|gif|webp/i.test(got.type) ? "plain" : "sticker";
     const m = { id: newId(), t, dur: Math.max(500, Math.min(2000, S.dur - t)), img: got.id, x: 0.5, y: 0.45,
-                w: Math.round(w * 100) / 100, rot: 0, anim: "pop", style, layer: "front", ...at };
+                w: Math.round(w * 100) / 100, rot: 0, anim: "pop", idle: "float", idleAmt: 0.5, style, layer: "front", ...at };
     S.edit.media.push(m); changed(before); select(m.id);
   }
 
@@ -1532,7 +1552,7 @@ export function createEditor(ctx) {
     const t = Math.round(Math.min(S.tv, Math.max(0, S.dur - 500))), before = snap();
     const w = Math.min(0.7, 0.45 * (16 / 9) * src.w / src.h); // at most 70% of the width, about 45% of the height
     const m = { id: newId(), t, dur: Math.round(Math.max(500, Math.min(5000, src.ms, S.dur - t))), vid: mid, vfrom: 0, vol: VOL,
-                x: 0.5, y: 0.3, w: Math.round(w * 100) / 100, rot: 0, anim: "pop", style: "sticker", layer: "front", ...extra };
+                x: 0.5, y: 0.3, w: Math.round(w * 100) / 100, rot: 0, anim: "pop", idle: "float", idleAmt: 0.5, style: "sticker", layer: "front", ...extra };
     S.edit.media.push(m);
     if (entry) credit(entry);
     changed(before); select(m.id);
@@ -1689,7 +1709,7 @@ export function createEditor(ctx) {
     pause();
     const t = Math.round(Math.min(S.tv, Math.max(0, S.dur - 500))), before = snap(), st = TEXT_STYLES.title;
     const x = { id: newId(), t, dur: Math.max(500, Math.min(3000, S.dur - t)), text: "כותרת", style: "title", font: st.font,
-                color: st.color, size: st.size, x: TEXT_SPOTS.top.x, y: TEXT_SPOTS.top.y, rot: 0, anim: "pop", layer: "front" };
+                color: st.color, size: st.size, x: TEXT_SPOTS.top.x, y: TEXT_SPOTS.top.y, rot: 0, anim: "pop", idle: "float", idleAmt: 0.5, layer: "front" };
     S.edit.texts.push(x); changed(before); select(x.id);
     const ta = ui.shBody.querySelector("textarea");
     if (ta) { ta.focus(); ta.select(); }
@@ -1762,11 +1782,12 @@ export function createEditor(ctx) {
         if (!S.playing) seek(Math.min(shownAt(it), it.t + it.dur), true); // show it whole (typing takes longer)
       }),
     );
-    if (it.anim === "slide") out.push(chips("כיוון", Object.entries(SLIDE_DIRS), it.dir, (v) => { it.dir = v; }));
+    if (it.anim === "slide" || it.out === "slide") out.push(chips("כיוון", Object.entries(SLIDE_DIRS), it.dir, (v) => { it.dir = v; }));
     out.push(
       chips("מיקום", Object.entries(TEXT_SPOTS).map(([k, v]) => [k, v.name]), spot, (v) => { it.x = TEXT_SPOTS[v].x; it.y = TEXT_SPOTS[v].y; }),
       slider("סיבוב", -30, 30, 1, it.rot || 0, (v) => { it.rot = v; }, ["↺", "↻"]),
       chips("שכבה", [["front", "לפני אלירן"], ["back", "מאחורי אלירן"]], it.layer === "back" ? "back" : "front", (v) => { it.layer = v; }),
+      motionFields(it, true),
       el("p", "ed-tip", "אפשר גם לגרור את הטקסט על המסך, ולצבוט בשתי אצבעות כדי לשנות את הגודל."),
     );
     return out;

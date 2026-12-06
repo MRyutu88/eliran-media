@@ -97,11 +97,21 @@
 //     Since version 21 the scene (camera, effects, background, images, texts) runs on the OUTPUT clock: an item
 //     placed at take time t starts where t plays (seq.js outView), so a clip over a cut part goes on instead of
 //     jumping, and a reordered take takes its things along.
+//     Since page version 22 (optional fields; effects, fx.js):
+//     effects: type "shake" | "flash" | "speed" (manga speed lines) | "glitch" | "impact" (a hard black-and-white
+//              inverted frame) too: on the whole frame, drawn in 2D by layers.js composite (not on Eliran's 3D stage).
+//     media / texts: anim "stamp" | "drop" | "spin" too, texts also "words" (word by word) | "scramble" (letters
+//              settle out of random ones); out = the exit's own animation (absent = like the entry; a fade after
+//              type / words / scramble); idle = the motion while on screen, "float" | "swing" | "pulse", texts also
+//              "wave" | "jitter" (letter by letter), idleAmt 0.5 | 1 | 1.5; pin / pout = a particle burst when it enters /
+//              leaves, "sparkle" | "confetti" | "puff" | "stars".
+//     bg changes and the start (bg0amb, bg0ambAmt): amb = the live background "bokeh" | "sparkle" | "grain" | "paper" |
+//              "dots" | "checks", ambAmt 0.5 | 1 | 1.5.
 // A new optional field = same version; a changed meaning = a new version (readers refuse newer versions).
-import { BG } from "./avatar.js?v=21";
-import { joinsOf } from "./joins.js?v=21";
-import { DEFAULT_CAT, gradColor } from "./look.js?v=21";
-import { seqOf, outView, normCuts, allCuts } from "./seq.js?v=21";
+import { BG } from "./avatar.js?v=22";
+import { joinsOf } from "./joins.js?v=22";
+import { DEFAULT_CAT, gradColor } from "./look.js?v=22";
+import { seqOf, outView, normCuts, allCuts } from "./seq.js?v=22";
 
 export const EDIT_VERSION = 2;
 export const SUB_STYLE = { font: "secular", color: "#FFFDF6", hot: "#FFD23F", size: 0.075, y: 0.52, words: 4 };
@@ -116,6 +126,10 @@ export const COLORS = [
 export const EFFECTS = {
   punch: { name: "זום פאנץ'", dur: 600 }, bounce: { name: "קפיצה", dur: 900 }, spin: { name: "סיבוב", dur: 800 },
   enter: { name: "כניסה", dur: 600 }, exit: { name: "יציאה", dur: 600 },
+  // version 22: on the whole screen, drawn in 2D (fx.js; effectsAt leaves them out)
+  shake: { name: "רעידה", dur: 600, screen: true }, flash: { name: "הבזק", dur: 300, screen: true },
+  speed: { name: "קווי מהירות", dur: 1500, screen: true }, glitch: { name: "גליץ'", dur: 600, screen: true },
+  impact: { name: "פריים אימפקט", dur: 300, screen: true },
 };
 export const DIRS = { right: "מימין", left: "משמאל", down: "מלמטה", pop: "צץ" };
 export const SHOTS = { body: "מלא", close: "קרוב" };

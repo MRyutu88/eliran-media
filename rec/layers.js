@@ -7,16 +7,17 @@
 // the caller has set to the right time first (videoNeeds: the editor asks without waiting, the render waits).
 // Layouts per segment: "full" (the video on the whole frame, Eliran over it), "split" (video in the top half, Eliran in
 // the bottom half on the segment color), "corner" (a small window in front of Eliran, dragged like an image).
-import { BG } from "./avatar.js?v=21";
-import { drawVideo } from "./video.js?v=21";
-import { textCanvas, charCount, REF } from "./text.js?v=21";
-import { drawSubs } from "./subs.js?v=21";
-import { softLimit } from "./music.js?v=21";
-import { fillGrad } from "./look.js?v=21";
+import { BG } from "./avatar.js?v=22";
+import { drawVideo } from "./video.js?v=22";
+import { textCanvas, charCount, REF } from "./text.js?v=22";
+import { drawSubs } from "./subs.js?v=22";
+import { softLimit } from "./music.js?v=22";
+import { fillGrad, seedOf } from "./look.js?v=22";
+import { screenAt, drawSpeed, drawFlash, applyGlitch, applyImpact, idleAt, letterAt, drawBurst, BURST_MS, drawAmbient, hash } from "./fx.js?v=22";
 
 export const MAX_SIDE = 2048; // decode size cap: enough for 1080x1920 with the slow zoom, small enough for a phone
-export const ANIMS = { pop: "צץ", slide: "החלקה", fade: "הופעה", cut: "חיתוך" };
-export const TEXT_ANIMS = { ...ANIMS, type: "הקלדה" }; // version 10: texts can also be typed in, letter by letter
+export const ANIMS = { pop: "צץ", slide: "החלקה", fade: "הופעה", cut: "חיתוך", stamp: "חותמת", drop: "נופל", spin: "מסתובב" }; // stamp / drop / spin: version 22
+export const TEXT_ANIMS = { ...ANIMS, type: "הקלדה", words: "מילה אחרי מילה", scramble: "פענוח" }; // version 10: typed in, letter by letter; version 22: words, scramble
 export const SLIDE_DIRS = { right: "מימין", left: "משמאל", up: "מלמעלה", down: "מלמטה" };
 export const SPOTS = { // position presets: the image center as a fraction of the frame (x from the left, y from the top)
   top: { name: "למעלה", x: 0.5, y: 0.22 }, mid: { name: "מרכז", x: 0.5, y: 0.45 }, low: { name: "למטה", x: 0.5, y: 0.78 },
@@ -28,12 +29,20 @@ export const TEXT_SPOTS = { // texts: centered, top / middle / bottom (the botto
 export const LAYOUTS = { full: "מלא", split: "מפוצל", corner: "בפינה" };
 export const CORNER = { vx: 0.72, vy: 0.2, vw: 0.46 }; // the corner window at first: center (frame fractions), width
 const IN = 300, OUT = 250; // ms of the enter / leave animation (cut down to half the image's time when it is short)
+const IN_MS = { stamp: 280, drop: 560, spin: 450 }, OUT_MS = { stamp: 260, drop: 400, spin: 400 }; // version 22: longer ones
 
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 const smooth = (x) => x * x * (3 - 2 * x);
 const outCubic = (x) => 1 - Math.pow(1 - x, 3);
 const inCubic = (x) => x * x * x;
 const outBack = (x) => { const c = 1.7; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+const outBounce = (x) => {
+  const n = 7.5625, d = 2.75;
+  if (x < 1 / d) return n * x * x;
+  if (x < 2 / d) return n * (x -= 1.5 / d) * x + 0.75;
+  if (x < 2.5 / d) return n * (x -= 2.25 / d) * x + 0.9375;
+  return n * (x -= 2.625 / d) * x + 0.984375;
+};
 
 // Every media id the edit uses (the background segments, the images and pop-up videos, a music file of the user's).
 export function mediaIds(edit) {
@@ -61,7 +70,8 @@ export async function decode(blob) {
 // (bg0*) then the changes, by time.
 // lib / approved (version 13): the studio library id and the approval flag of a suggested clip (edit.js).
 // grad (version 20): a category gradient behind everything, look.js ("gaming" or "gaming/night"; color stays a plain color).
-export const SEG_KEYS = ["grad", "img", "fit", "kb", "vid", "vfrom", "vto", "vend", "layout", "vol", "vx", "vy", "vw", "lib", "approved"];
+// amb / ambAmt (version 22): the live background (fx.js AMBS) and how strong (0.5 | 1 | 1.5).
+export const SEG_KEYS = ["grad", "img", "fit", "kb", "vid", "vfrom", "vto", "vend", "layout", "vol", "vx", "vy", "vw", "lib", "approved", "amb", "ambAmt"];
 export function segments(edit) {
   const start = { id: "bg0", t: 0, color: edit.bg0 || BG, fade: 0 };
   for (const k of SEG_KEYS) start[k] = edit["bg0" + k];
@@ -156,6 +166,10 @@ function drawCorner(g, w, h, seg, t, videos, alpha, selected) {
   }
 }
 function drawSeg(g, w, h, seg, t, bitmaps, videos) {
+  drawSegBase(g, w, h, seg, t, bitmaps, videos);
+  drawAmbient(g, w, h, seg, t); // version 22: the live background over it (fx.js)
+}
+function drawSegBase(g, w, h, seg, t, bitmaps, videos) {
   if (!fillGrad(g, w, h, seg.grad)) { g.fillStyle = seg.color || BG; g.fillRect(0, 0, w, h); }
   if (seg.vid) { drawSegVideo(g, w, h, seg, t, videos); return; }
   const bmp = seg.img ? bitmaps?.get(seg.img) : null;
@@ -179,34 +193,91 @@ function drawBackground(g, w, h, at, t, bitmaps, videos) {
 // ---- images and pop-up videos --------------------------------------------------------------------------------
 // How long typing in a text takes: 55 ms a letter, at most 60% of its time and 2.5 s.
 const typeMs = (m) => Math.max(1, Math.min(charCount(m) * 55, m.dur * 0.6, 2500));
-// The state of image (or text) m at t, or null when it is not on screen: {alpha, scale, dx, dy} (dx/dy in frame fractions).
+// Version 22: the words of a text pop in one by one (280 ms a word), or its letters settle out of random ones.
+const WORD_POP = 220;
+const wordsMs = (m, n) => Math.max(1, Math.min(n * 280, m.dur * 0.6, 3000));
+const scrambleMs = (m, n) => Math.max(1, Math.min(n * 45 + 300, m.dur * 0.6, 2200));
+const wordCount = (m) => String(m.text || "").split(/\s+/).filter(Boolean).length;
+// The entry and the exit (version 22: `out` = its own exit; absent = like the entry, and a fade after typing, words
+// or scramble, as typing always had).
+const LETTERS_IN = ["type", "words", "scramble"];
+const outAnim = (m) => m.out || (LETTERS_IN.includes(m.anim) ? "fade" : m.anim || "pop");
+const inMsOf = (m) => Math.min(IN_MS[m.anim] || IN, m.dur / 2);
+const outMsOf = (m) => Math.min(OUT_MS[outAnim(m)] || OUT, m.dur / 2);
+// One step of an entry or exit: q = 1 fully shown, 0 gone.
+function step(st, m, anim, q, entering) {
+  if (anim === "pop") st.scale *= Math.max(0.001, entering ? outBack(q) : outCubic(q));
+  else if (anim === "fade") st.alpha *= smooth(q);
+  else if (anim === "slide") {
+    const d = entering ? 1 - outCubic(q) : inCubic(1 - q); // 0 in place, 1 off the frame
+    const dir = m.dir || "right";
+    if (dir === "right") st.dx += 1.2 * d; else if (dir === "left") st.dx -= 1.2 * d;
+    else if (dir === "up") st.dy -= 1.2 * d; else st.dy += 1.2 * d;
+  } else if (anim === "stamp") { // lands from big, hard; leaves growing and fading
+    if (entering) { st.scale *= 1 + 1.3 * (1 - q) * (1 - q); st.alpha *= Math.min(1, q * 2.5); }
+    else { st.scale *= 1 + 0.3 * (1 - q); st.alpha *= smooth(q); }
+  } else if (anim === "drop") { // falls in from above with a bounce; leaves falling down, tipping over
+    if (entering) st.dy -= 0.9 * (1 - outBounce(q));
+    else { st.dy += 1.1 * inCubic(1 - q); st.rot += 0.5 * inCubic(1 - q); }
+  } else if (anim === "spin") { // a full turn while growing in / shrinking out
+    st.rot += (entering ? -1 : 1) * 2 * Math.PI * (1 - outCubic(q));
+    st.scale *= Math.max(0.001, outCubic(q));
+  }
+}
+// The state of image (or text) m at t, or null when it is not on screen: {alpha, scale, dx, dy, rot, pivot, chars, a}
+// (dx/dy in frame fractions, rot in radians, pivot -0.5 = turns around its top edge, a = ms since it appeared).
 function stateAt(m, t) {
   if (t < m.t || t > m.t + m.dur) return null;
-  const inMs = Math.min(IN, m.dur / 2), outMs = Math.min(OUT, m.dur / 2);
+  const inMs = inMsOf(m), outMs = outMsOf(m);
   const a = t - m.t, b = m.t + m.dur - t;
-  const st = { alpha: 1, scale: 1, dx: 0, dy: 0, chars: Infinity };
+  const st = { alpha: 1, scale: 1, dx: 0, dy: 0, rot: 0, pivot: 0, chars: Infinity, a };
   const anim = m.anim || "pop";
-  if (anim === "type") { // letters appear one by one (typeMs), then the text fades out
+  if (anim === "type") { // letters appear one by one (typeMs)
     const ms = typeMs(m);
     if (a < ms) st.chars = Math.floor(charCount(m) * a / ms);
-    if (b < outMs) st.alpha = smooth(b / outMs);
-    return st;
   }
-  const step = (q, entering) => { // q = 1 fully shown, 0 gone
-    if (anim === "pop") st.scale = Math.max(0.001, entering ? outBack(q) : outCubic(q));
-    else if (anim === "fade") st.alpha = smooth(q);
-    else if (anim === "slide") {
-      const d = entering ? 1 - outCubic(q) : inCubic(1 - q); // 0 in place, 1 off the frame
-      const dir = m.dir || "right";
-      if (dir === "right") st.dx = 1.2 * d; else if (dir === "left") st.dx = -1.2 * d;
-      else if (dir === "up") st.dy = -1.2 * d; else st.dy = 1.2 * d;
-    }
-  };
-  if (anim !== "cut") {
-    if (a < inMs) step(a / inMs, true);
-    else if (b < outMs) step(b / outMs, false);
+  if (!LETTERS_IN.includes(anim) && anim !== "cut" && a < inMs) step(st, m, anim, a / inMs, true);
+  else if (b < outMs && outAnim(m) !== "cut") step(st, m, outAnim(m), b / outMs, false);
+  if (anim === "stamp" && a >= inMs && a < inMs + 220) { // the landing shakes it a little
+    const k = 1 - (a - inMs) / 220, n = Math.floor(a / 30), s = seedOf(m.id);
+    st.dx += (hash(n, 1, s) - 0.5) * 0.02 * k; st.dy += (hash(n, 2, s) - 0.5) * 0.012 * k;
+  }
+  if (m.idle && m.idle !== "none") { // version 22: the motion while on screen, coming in softly
+    const i = idleAt(m, a), k = smooth(clamp01(a / 400));
+    st.dx += i.dx * k; st.dy += i.dy * k; st.rot += i.rot * k; st.scale *= 1 + (i.scale - 1) * k; st.pivot = i.pivot;
   }
   return st;
+}
+// The particle bursts of item m at t (version 22, fx.js): [kind, age ms, seed]. pin when it comes in (when it lands,
+// for a stamp or a drop), pout when it starts to leave; each goes on for BURST_MS, also after the item is gone.
+function burstsOf(m, t) {
+  const out = [];
+  if (m.pin && m.pin !== "none") {
+    const at = m.t + (m.anim === "stamp" || m.anim === "drop" ? inMsOf(m) * 0.85 : m.anim === "pop" ? inMsOf(m) * 0.35 : 0);
+    if (t >= at && t <= at + BURST_MS) out.push([m.pin, t - at, seedOf(m.id)]);
+  }
+  if (m.pout && m.pout !== "none") {
+    const at = m.t + m.dur - outMsOf(m);
+    if (t >= at && t <= at + BURST_MS) out.push([m.pout, t - at, seedOf(m.id) + 1]);
+  }
+  return out;
+}
+// The last box of each item, for a burst after it is gone (a pop-up video's size is known only while it plays).
+const lastBox = new Map();
+function drawBursts(g, w, m, t, box) {
+  const list = burstsOf(m, t);
+  if (!list.length) return;
+  if (box) lastBox.set(m.id, box); else box = lastBox.get(m.id);
+  if (!box) return;
+  for (const [kind, age, seed] of list) drawBurst(g, w, kind, box, age, seed);
+}
+// The transform of an item: its center (moved by the state), its own rotation, then the state's rotation around the
+// pivot (dh = its height, for a pivot at the top edge), then the state's scale.
+function place(g, x, y, m, st, dh) {
+  g.translate(x, y);
+  g.rotate(((m.rot || 0) * Math.PI) / 180);
+  if (st.rot) { g.translate(0, st.pivot * dh); g.rotate(st.rot); g.translate(0, -st.pivot * dh); }
+  g.scale(st.scale, st.scale);
 }
 // What a media item shows: the bitmap, or for a pop-up video its reader {width, height, src} (null = missing).
 function picOf(m, bitmaps, videos) {
@@ -222,13 +293,11 @@ function boxOf(m, bmp, w, h) {
 }
 function drawImage(g, w, h, m, st, bmp, selected) {
   const box = boxOf(m, bmp, w, h);
-  if (!box || (bmp.src && !bmp.src.cur)) return;
-  const { dw, dh } = box;
+  if (!box || (bmp.src && !bmp.src.cur)) return null;
+  const { dw, dh } = box, x = box.cx + st.dx * w, y = box.cy + st.dy * h;
   g.save();
   g.globalAlpha = st.alpha;
-  g.translate(box.cx + st.dx * w, box.cy + st.dy * h);
-  g.rotate(((m.rot || 0) * Math.PI) / 180);
-  g.scale(st.scale, st.scale);
+  place(g, x, y, m, st, dh);
   if (m.style === "sticker") {
     const pad = w * 0.018, r = w * 0.03;
     g.shadowColor = "rgba(22,16,28,.45)"; g.shadowBlur = w * 0.025; g.shadowOffsetY = w * 0.008;
@@ -242,14 +311,13 @@ function drawImage(g, w, h, m, st, bmp, selected) {
   g.restore();
   if (selected) { // the editor only: a dashed frame on the selected image
     g.save();
-    g.translate(box.cx + st.dx * w, box.cy + st.dy * h);
-    g.rotate(((m.rot || 0) * Math.PI) / 180);
-    g.scale(st.scale, st.scale);
+    place(g, x, y, m, st, dh);
     g.setLineDash([w * 0.02, w * 0.012]);
     g.lineWidth = w * 0.006; g.strokeStyle = "#FFD23F";
     g.strokeRect(-dw / 2 - w * 0.01, -dh / 2 - w * 0.01, dw + w * 0.02, dh + w * 0.02);
     g.restore();
   }
+  return { cx: box.cx, cy: box.cy, bw: dw, bh: dh };
 }
 // ---- texts (version 10, text.js) -------------------------------------------------------------------------------
 // The text's box at full size in output pixels: {cx, cy, dw, dh} (dw/dh from its canvas, drawn for a REF-wide frame).
@@ -257,14 +325,46 @@ function textBox(m, w, h) {
   const c = textCanvas(m); // (a gate's y is the bottom of its lines, text.js gateY)
   return { cx: (m.x ?? 0.5) * w, cy: (m.y ?? 0.45) * h - (c.anchor - c.h / 2) * w / REF, dw: c.w * w / REF, dh: c.h * w / REF };
 }
+const SCRAMBLE = { r: "אבגדהוזחטיכלמנסעפצקרשת#%&*@?!", l: "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#%&*@?!" };
+// Version 22: the letters one by one (text.js lettersOf): each letter's slice of the letters canvas, moved by the
+// wave / jitter, popped in by words, or a random letter until it settles (scramble). In the text canvas's pixels.
+function drawLetters(g, m, c, st, box) {
+  const a = st.a, k = box.dw / c.w, N = c.glyphs.length, nw = c.words.length, seed = seedOf(m.id);
+  const wMs = wordsMs(m, nw), sMs = scrambleMs(m, N);
+  g.save();
+  g.translate(-box.dw / 2, -box.dh / 2); g.scale(k, k);
+  for (const q of c.glyphs) {
+    let alpha = 1, s = 1, ox = 0, oy = 0, rot = 0, pcx = (q.x0 + q.x1) / 2, pcy = q.yc, ch = null;
+    if (m.anim === "words") {
+      const p = (a - (q.word / Math.max(1, nw)) * wMs) / WORD_POP;
+      if (p <= 0) continue;
+      if (p < 1) { s = Math.max(0.001, outBack(p)); alpha = Math.min(1, p * 2); const W = c.words[q.word]; pcx = W.cx; pcy = W.cy; }
+    } else if (m.anim === "scramble") {
+      const lock = sMs * (0.25 + 0.75 * q.i / Math.max(1, N - 1));
+      if (a < lock) { const set = SCRAMBLE[q.dir === "r" ? "r" : "l"]; ch = set[Math.floor(hash(q.i, Math.floor(a / 55), seed) * set.length)]; alpha = Math.min(1, a / 120); }
+    }
+    const L = letterAt(m, q.i, a);
+    if (L) { const e = smooth(clamp01(a / 400)); ox = L.dx * q.px * e; oy = L.dy * q.px * e; rot = L.rot * e; }
+    const sw = q.sx1 - q.sx0, sh = q.sy1 - q.sy0;
+    if (sw <= 0 || sh <= 0) continue;
+    g.save();
+    g.globalAlpha = st.alpha * alpha;
+    if (ox || oy || rot || s !== 1) { g.translate(pcx + ox, pcy + oy); g.rotate(rot); g.scale(s, s); g.translate(-pcx, -pcy); }
+    if (ch) {
+      g.font = q.font; g.fillStyle = q.fill; g.textAlign = "center"; g.textBaseline = "middle"; g.direction = "ltr";
+      g.fillText(ch, (q.x0 + q.x1) / 2, q.yc);
+    } else g.drawImage(c.fg, q.sx0, q.sy0, sw, sh, q.sx0, q.sy0, sw, sh);
+    g.restore();
+  }
+  g.restore();
+}
 function drawText(g, w, h, m, st, selected) {
-  const box = textBox(m, w, h), c = textCanvas(m, st.chars);
+  const box = textBox(m, w, h), c = textCanvas(m, st.chars), x = box.cx + st.dx * w, y = box.cy + st.dy * h;
   g.save();
   g.globalAlpha = st.alpha;
-  g.translate(box.cx + st.dx * w, box.cy + st.dy * h);
-  g.rotate(((m.rot || 0) * Math.PI) / 180);
-  g.scale(st.scale, st.scale);
+  place(g, x, y, m, st, box.dh);
   g.drawImage(c.canvas, -box.dw / 2, -box.dh / 2, box.dw, box.dh);
+  if (c.glyphs) drawLetters(g, m, c, st, box);
   if (selected) {
     g.setLineDash([w * 0.02, w * 0.012]); g.lineWidth = w * 0.006; g.strokeStyle = "#FFD23F"; g.globalAlpha = 1;
     g.strokeRect(-box.dw / 2 - w * 0.01, -box.dh / 2 - w * 0.01, box.dw + w * 0.02, box.dh + w * 0.02);
@@ -276,13 +376,22 @@ function drawTexts(g, w, h, edit, t, layer, sel) {
     if ((m.layer === "back" ? "back" : "front") !== layer) continue;
     const st = stateAt(m, t);
     if (st) drawText(g, w, h, m, st, m.id === sel);
+    if (m.pin || m.pout) {
+      const b = burstsOf(m, t).length ? textBox(m, w, h) : null;
+      if (b) drawBursts(g, w, m, t, { cx: b.cx, cy: b.cy, bw: b.dw, bh: b.dh });
+    }
   }
 }
 function drawImages(g, w, h, edit, t, bitmaps, videos, layer, sel) {
   for (const m of edit.media || []) {
     if ((m.layer === "back" ? "back" : "front") !== layer) continue;
     const st = stateAt(m, t);
-    if (st) drawImage(g, w, h, m, st, picOf(m, bitmaps, videos), m.id === sel);
+    const box = st ? drawImage(g, w, h, m, st, picOf(m, bitmaps, videos), m.id === sel) : null;
+    if (m.pin || m.pout) {
+      // a still image's box is known after it is gone too; a pop-up video's comes from its last frame (lastBox)
+      const b = box || (!m.vid && burstsOf(m, t).length ? boxOf(m, bitmaps?.get(m.img), w, h) : null);
+      drawBursts(g, w, m, t, b && (b.bw ? b : { cx: b.cx, cy: b.cy, bw: b.dw, bh: b.dh }));
+    }
   }
 }
 
@@ -290,8 +399,16 @@ function drawImages(g, w, h, edit, t, bitmaps, videos, layer, sel) {
 // bottom half in "split"), the corner video, images in front, texts, subtitles. opts.sel = the id of an image or background
 // segment to mark (editor preview only); opts.pages = subs.js subPages(edit.subs, edit), so they are not grouped every frame.
 // videos = Map id -> VideoSource (version 8).
+// Version 22: the screen effects of the effects strip (fx.js): a shake moves the whole frame but the subtitles, speed
+// lines go over the images and under the texts, and glitch, impact and flash work on the finished frame.
 export function composite(g, w, h, edit, t, gl, bitmaps, opts = {}, videos = null) {
-  const at = segAt(edit, t), q = smooth(at.p);
+  const at = segAt(edit, t), q = smooth(at.p), fx = screenAt(edit.effects, t);
+  g.save();
+  if (fx.shake) { // the background under it first, so no edge shows where the shaken frame moves away
+    drawBackground(g, w, h, at, t, bitmaps, videos);
+    const k = fx.shake;
+    g.translate(w / 2 + k.x * w, h / 2 + k.y * w); g.rotate(k.rot); g.scale(k.zoom, k.zoom); g.translate(-w / 2, -h / 2);
+  }
   drawBackground(g, w, h, at, t, bitmaps, videos);
   drawImages(g, w, h, edit, t, bitmaps, videos, "back", opts.sel);
   drawTexts(g, w, h, edit, t, "back", opts.sel);
@@ -301,7 +418,12 @@ export function composite(g, w, h, edit, t, gl, bitmaps, opts = {}, videos = nul
   if (at.prev && layoutOf(at.prev) === "corner") drawCorner(g, w, h, at.prev, t, videos, 1 - q, false);
   if (layoutOf(at.cur) === "corner") drawCorner(g, w, h, at.cur, t, videos, q, opts.sel === at.cur.id);
   drawImages(g, w, h, edit, t, bitmaps, videos, "front", opts.sel);
+  drawSpeed(g, w, h, fx.speed);
   drawTexts(g, w, h, edit, t, "front", opts.sel); // texts on top of everything
+  g.restore();
+  applyGlitch(g, fx.glitch);
+  applyImpact(g, fx.impact);
+  drawFlash(g, w, h, fx.flash);
   drawSubs(g, w, h, edit, opts.subT ?? t, opts.pages); // and the subtitles over them (version 13, subs.js; pages = subPages, cached; since version 21 on the take clock: opts.subT)
 }
 
@@ -410,4 +532,5 @@ export function hitImage(edit, t, fx, fy, bitmaps, videos) {
   return null;
 }
 // When the image is fully on screen (for the editor: show it while it is being edited).
-export const shownAt = (m) => m.t + (m.anim === "type" ? typeMs(m) : Math.min(IN, m.dur / 2)) + 20;
+export const shownAt = (m) => m.t + 20 + (m.anim === "type" ? typeMs(m) : m.anim === "words" ? wordsMs(m, wordCount(m)) + WORD_POP
+  : m.anim === "scramble" ? scrambleMs(m, charCount(m)) : inMsOf(m) + (m.anim === "stamp" ? 220 : 0));

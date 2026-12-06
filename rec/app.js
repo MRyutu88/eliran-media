@@ -3,24 +3,24 @@
 // (play, share, save, delete) -> "נגן מחדש" drives Eliran from the file, and can record that to a new video ->
 // "ערוך" opens the timeline editor on the take (editor.js), which renders the edit offline to an MP4 (render.js).
 // Text in Hebrew; values from files are set with textContent.
-import { createStage } from "./avatar.js?v=21";
-import { createTracker } from "./tracking.js?v=21";
-import { FaceRig } from "./mapping.js?v=21";
-import { startRecording, pickType, frameDrawn } from "./recorder.js?v=21";
-import { TakeWriter, readTake, createReplay, appendTake, EXT } from "./take.js?v=21";
-import { checkEdit, newEdit, seedEdit, redoEdit } from "./edit.js?v=21";
-import { createEditor } from "./editor.js?v=21";
-import { mediaIds } from "./layers.js?v=21";
-import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=21";
-import { createStudio } from "./studio.js?v=21";
-import { createTicket } from "./ticket.js?v=21";
-import { desk, initDesk } from "./desk.js?v=21";
-import { createPC } from "./pc.js?v=21";
-import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=21";
+import { createStage } from "./avatar.js?v=22";
+import { createTracker } from "./tracking.js?v=22";
+import { FaceRig } from "./mapping.js?v=22";
+import { startRecording, pickType, frameDrawn } from "./recorder.js?v=22";
+import { TakeWriter, readTake, createReplay, appendTake, EXT } from "./take.js?v=22";
+import { checkEdit, newEdit, seedEdit, redoEdit } from "./edit.js?v=22";
+import { createEditor } from "./editor.js?v=22";
+import { mediaIds } from "./layers.js?v=22";
+import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, buryPreset, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=22";
+import { createStudio } from "./studio.js?v=22";
+import { createTicket } from "./ticket.js?v=22";
+import { desk, initDesk } from "./desk.js?v=22";
+import { createPC } from "./pc.js?v=22";
+import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=22";
 
 // Must match <meta name="rec-version"> in index.html. A different value = the phone mixed cached files from two
 // versions: reload once with a fresh URL (index.html then comes fresh and asks for matching files).
-const REC_VERSION = "21";
+const REC_VERSION = "22";
 if (document.querySelector('meta[name="rec-version"]')?.content !== REC_VERSION) {
   const key = "rec-reload-" + REC_VERSION;
   if (!sessionStorage.getItem(key)) {
@@ -870,7 +870,10 @@ function paintPresets() { if (presetBox?.isConnected) fillPresets(presetBox); }
 function storePresets() {
   if (!savePresets(presets)) say("לא הצלחתי לשמור את הפריסטים בדפדפן.", true);
   paintPresets();
+  studioNow()?.presetsChanged(); // version 22: to the studio repo, so the PC and the phone share them
 }
+// the studio is made further down; the presets sheet can paint before that
+const studioNow = () => { try { return studio; } catch { return null; } };
 function fillPresets(box) {
   box.replaceChildren();
   const top = mk("div", "set-top");
@@ -890,6 +893,9 @@ function fillPresets(box) {
     }
     box.append(row);
   }
+  box.append(mk("p", "set-note" + (studioNow()?.connected() ? " ok" : ""), studioNow()?.connected()
+    ? "☁ משותפים לכל מכשיר שמחובר לסטודיו (המחשב והטלפון)."
+    : "נשמרים רק בדפדפן הזה. כדי שיהיו גם במחשב וגם בטלפון: לחבר את הסטודיו (🔗 סטודיו למעלה) בשני המכשירים."));
   const act = mk("div", "chips");
   act.append(btn("+ שמור כפריסט חדש", savePresetNew));
   if (cur) {
@@ -900,11 +906,12 @@ function fillPresets(box) {
         const n = prompt("שם חדש לפריסט:", cur.name)?.trim().slice(0, 40);
         if (!n || n === cur.name) return;
         if (presets.list.some((p) => p.name === n)) { alert(`כבר יש פריסט בשם "${n}".`); return; }
-        cur.name = n; presets.active = n; storePresets();
+        buryPreset(presets, cur.name);
+        cur.name = n; cur.at = Date.now(); presets.active = n; storePresets();
       }),
       btn("🗑 מחק", () => {
         if (!confirm(`למחוק את הפריסט "${cur.name}"? ההגדרות של עכשיו לא משתנות.`)) return;
-        presets.list = presets.list.filter((p) => p !== cur); presets.active = null; storePresets();
+        presets.list = presets.list.filter((p) => p !== cur); buryPreset(presets, cur.name); presets.active = null; storePresets();
       }, "danger"));
   }
   act.append(btn("⇩ גיבוי לקובץ", exportPresets), btn("⇧ טען מקובץ", () => ui.presetInput.click()));
@@ -946,6 +953,7 @@ ui.presetInput.onchange = async () => {
   if (j.version > 1) { say("הקובץ נשמר בגרסה חדשה יותר של הדף. לרענן את הדף.", true); return; }
   const inc = checkPresets(j);
   for (const p of inc.list) {
+    p.at = Date.now(); // a restore beats an older deletion or edit on the other devices
     const i = presets.list.findIndex((x) => x.name === p.name);
     if (i >= 0) presets.list[i] = p; else presets.list.push(p);
   }
@@ -964,6 +972,7 @@ function buildBody(list) {
   presetBox = mk("section", "presets");
   fillPresets(presetBox);
   list.append(presetBox);
+  studioNow()?.refreshPresets(); // the other device's latest presets (at most every 20 s; the sheet repaints)
   for (const g of GROUPS) {
     const st = bodySettings[g.key], box = section(g.name, g.hint);
     const on = mk("button", "set-on");
@@ -1119,7 +1128,9 @@ ui.setReset.onclick = () => {
 };
 
 // ---- the studio ("🎬 סטודיו", studio.js): send takes, ask the PC for clips, get clips and projects back ----------------
-const studio = createStudio({ idb, allTakes, putTake, putMedia, getMedia, openEditor: (t) => openEditor(t), openSettings, download, say, setTranscript, pc, importTake });
+const studio = createStudio({ idb, allTakes, putTake, putMedia, getMedia, openEditor: (t) => openEditor(t), openSettings, download, say, setTranscript, pc, importTake,
+  // version 22: the motion presets go through the studio repo (studio.js syncPresets, body.js mergePresets)
+  presets: { get: () => presets, set: (p) => { presets = p; savePresets(presets); paintPresets(); } } });
 initDesk({ editor, importTakes, addClips: (files) => studio.addClips(files), say,
   live: { active: () => !!liveRec, toggle: () => (liveRec?.paused ? (countdown ? finishCount() : resumeRec()) : pauseRec()), retake: retakeRec, stop: () => ui.record.click() } });
 

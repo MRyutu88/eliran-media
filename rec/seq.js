@@ -215,7 +215,8 @@ export const holdById = (edit, id) => (edit.holds || []).find((h) => h.id === id
 const views = new WeakMap();
 export function outView(edit, dur) {
   const s = seqOf(edit, dur);
-  const key = JSON.stringify([edit.camera, edit.effects, edit.bg, edit.media, edit.texts, edit.cam0, edit.bg0, s.outLen]);
+  const bg0 = Object.keys(edit).filter((k) => k.startsWith("bg0")).map((k) => [k, edit[k]]); // the start segment's fields (bg0amb, ...)
+  const key = JSON.stringify([edit.camera, edit.effects, edit.bg, edit.media, edit.texts, edit.cam0, bg0, s.outLen]);
   const c = views.get(edit);
   if (c && c.key === key && c.s === s) return c.v;
   const map = (x, len) => {

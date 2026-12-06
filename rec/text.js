@@ -7,8 +7,8 @@
 // Fonts: Karantina for titles, Secular One for the rest (the user's pick for subtitles, 06.12), and three more, local copies of the Google Fonts
 // subsets (SIL Open Font License) in fonts/, loaded with the FontFace API (no CSS), so the render never waits on a CDN.
 // Hebrew is drawn right to left (canvas direction "rtl" per line when the line starts with a Hebrew letter).
-import { CATS, DEFAULT_CAT, WHITE, DARK_TEXT, colorsOf, cutRect, wear, seedOf } from "./look.js?v=21";
-const V = "21";
+import { CATS, DEFAULT_CAT, WHITE, DARK_TEXT, colorsOf, cutRect, wear, seedOf } from "./look.js?v=22";
+const V = "22";
 export const REF = 1080; // the text canvas is drawn for a frame this wide, then scaled to the output
 const WRAP = 0.88;       // the widest line, as a fraction of the frame width
 
@@ -87,10 +87,78 @@ function wrapLines(g, text, maxW) {
 // The drawn text of item m with only the first n visible characters (n = Infinity: all). Its size depends only on the
 // whole text, so a typing text does not move. -> {canvas, w, h} in REF pixels (the canvas is that size).
 const cache = new Map();
+// The boxes of the letters of one line (version 22), in the visual order the canvas draws them: the line split into
+// runs of one direction (Hebrew right to left, Latin letters and digits left to right; spaces and marks take the
+// direction around them), each run placed from the line's start edge x. -> {out: [{x0, x1, ch, i, word, dir}], word, li}
+// with i = the letter's place in reading order over the whole text (spaces not counted), word = the word's.
+const RTL_CH = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, LTR_CH = /[\p{L}\p{N}]/u;
+function glyphBoxes(t, gs, x, rtl, word, li) {
+  const base = rtl ? "r" : "l", d0 = gs.map((ch) => (RTL_CH.test(ch) ? "r" : LTR_CH.test(ch) ? "l" : "n"));
+  const d = d0.map((v, i) => {
+    if (v !== "n") return v;
+    let a = i - 1; while (a >= 0 && d0[a] === "n") a--;
+    let b = i + 1; while (b < d0.length && d0[b] === "n") b++;
+    const L = a >= 0 ? d0[a] : base, R = b < d0.length ? d0[b] : base;
+    return L === R ? L : base;
+  });
+  const runs = [];
+  d.forEach((v, i) => { const r = runs[runs.length - 1]; if (r && r.dir === v) r.end = i + 1; else runs.push({ dir: v, start: i, end: i + 1 }); });
+  const W = (a, b) => t.measureText(gs.slice(a, b).join("")).width;
+  const out = [];
+  let w = word, inWord = false;
+  const wordOf = []; // the word of every letter, in reading order
+  for (let i = 0; i < gs.length; i++) {
+    if (gs[i] === " ") { if (inWord) { w++; inWord = false; } wordOf.push(-1); continue; }
+    inWord = true; wordOf.push(w);
+  }
+  const lastWord = inWord ? w : w - 1;
+  const idx = []; // reading-order index of each letter
+  for (let i = 0; i < gs.length; i++) idx.push(gs[i] === " " ? -1 : li++);
+  for (const r of runs) {
+    const off = W(0, r.start), rw = W(r.start, r.end);
+    const left = rtl ? x - off - rw : x + off; // the run's left edge on the canvas
+    for (let j = r.start; j < r.end; j++) {
+      if (gs[j] === " ") continue;
+      const p = W(r.start, j), cw = W(r.start, j + 1) - p;
+      const x0 = r.dir === "r" ? left + rw - p - cw : left + p;
+      out.push({ x0, x1: x0 + cw, ch: gs[j], i: idx[j], word: wordOf[j], dir: r.dir });
+    }
+  }
+  return { out, word: Math.max(word, lastWord), li };
+}
+// The slices of the letters canvas: every letter gets the part of its line from halfway to the letter before to
+// halfway to the next one (the first and last reach the canvas edges), so the slices cover the canvas exactly once and
+// a letter's shadow and worn edges move with it. Lines split halfway between them. Also each word's center.
+function sliceGlyphs(glyphs, W, H) {
+  const lines = new Map();
+  for (const g of glyphs) { if (!lines.has(g.line)) lines.set(g.line, []); lines.get(g.line).push(g); }
+  const keys = [...lines.keys()].sort((a, b) => a - b);
+  keys.forEach((k, n) => {
+    const row = lines.get(k).sort((a, b) => a.x0 - b.x0);
+    const top = n === 0 ? 0 : (lines.get(keys[n - 1])[0].y1 + row[0].y0) / 2, bottom = n === keys.length - 1 ? H : (row[0].y1 + lines.get(keys[n + 1])[0].y0) / 2;
+    row.forEach((g, j) => {
+      g.sx0 = j === 0 ? 0 : (row[j - 1].x1 + g.x0) / 2;
+      g.sx1 = j === row.length - 1 ? W : (g.x1 + row[j + 1].x0) / 2;
+      g.sy0 = top; g.sy1 = bottom;
+    });
+  });
+  const words = [];
+  for (const g of glyphs) {
+    const w = words[g.word] || (words[g.word] = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity });
+    w.x0 = Math.min(w.x0, g.x0); w.x1 = Math.max(w.x1, g.x1); w.y0 = Math.min(w.y0, g.y0); w.y1 = Math.max(w.y1, g.y1);
+  }
+  for (const w of words) if (w) { w.cx = (w.x0 + w.x1) / 2; w.cy = (w.y0 + w.y1) / 2; }
+  glyphs.sort((a, b) => a.i - b.i);
+  return { glyphs, words: words.map((w) => w || { cx: W / 2, cy: H / 2 }) };
+}
+// Texts drawn letter by letter (version 22): the "words" and "scramble" entries and the "wave" / "jitter" motions.
+export const LETTER_ANIMS = ["words", "scramble"], LETTER_IDLES = ["wave", "jitter"];
+export const lettersOf = (m) => LETTER_ANIMS.includes(m.anim) || LETTER_IDLES.includes(m.idle);
 export function textCanvas(m, n = Infinity) {
   const total = charCount(m), shown = Math.min(total, n);
+  const split = lettersOf(m) && shown >= total; // the letters on their own canvas, with a box each (fx.js, layers.js)
   const style = styleOf(m), cat = CATS[m.cat] ? m.cat : null;
-  const key = JSON.stringify([m.text, m.style, m.font, m.color, m.size, cat, shown >= total ? -1 : shown, fontsGen]);
+  const key = JSON.stringify([m.text, m.style, m.font, m.color, m.size, cat, shown >= total ? -1 : shown, fontsGen, split]);
   const hit = cache.get(m.id);
   if (hit && hit.key === key) return hit;
   const font = fontOf(m), color = m.color || TEXT_STYLES[style].color;
@@ -117,6 +185,11 @@ export function textCanvas(m, n = Infinity) {
   const g = c.getContext("2d");
   g.clearRect(0, 0, W, H);
   g.lineJoin = "round";
+  // split (version 22, letter effects): the letters on a canvas of their own (fg), with a box per letter (glyphs)
+  const fgc = split ? (hit?.fg || document.createElement("canvas")) : c;
+  if (split) { fgc.width = W; fgc.height = H; }
+  const glyphs = split ? [] : null;
+  let word = 0, li = 0;
   const seed = seedOf(m.id), k = colorsOf(cat || DEFAULT_CAT);
   const onBox = style === "box" || style === "mark";
   const fg = onBox ? (light(style === "box" && cat ? k.g[1] : color) ? DARK_TEXT : WHITE) : color;
@@ -140,7 +213,7 @@ export function textCanvas(m, n = Infinity) {
   }
   // the letters on their own layer (title, gate: worn, then put down with a soft shadow); the others straight onto g
   const worn = style === "title" || gate;
-  const L = worn ? document.createElement("canvas") : c;
+  const L = worn ? document.createElement("canvas") : fgc;
   if (worn) { L.width = W; L.height = H; }
   const t = L.getContext("2d");
   t.textBaseline = "middle";
@@ -160,11 +233,16 @@ export function textCanvas(m, n = Infinity) {
       g.beginPath(); cutRect(g, W / 2 - lw / 2 - F * 0.3, yc - lh * 0.46, lw + F * 0.6, lh * 0.92, seed + i, F * 0.035); g.fill();
       g.restore();
     }
-    if (!part.trim()) return;
+    if (!part.trim()) { if (glyphs && i < lines.length - 1) word++; return; }
     t.font = fontAt(px[i]);
     t.direction = rtl ? "rtl" : "ltr";
     t.textAlign = "start";
     const x = gate ? (rtl ? (REF + col) / 2 : (REF - col) / 2) : rtl ? W / 2 + lw / 2 : W / 2 - lw / 2;
+    if (glyphs) {
+      const r = glyphBoxes(t, gs, x, rtl, word, li);
+      for (const q of r.out) glyphs.push({ ...q, yc, y0: y - lh, y1: y, px: px[i], font: t.font, fill: fg, line: i });
+      word = r.word + 1; li = r.li;
+    }
     if (style === "plain") {
       t.save();
       t.shadowColor = light(fg) ? "rgba(14,8,22,.85)" : "rgba(255,253,246,.7)"; t.shadowBlur = F * 0.18; t.shadowOffsetY = F * 0.03;
@@ -174,13 +252,15 @@ export function textCanvas(m, n = Infinity) {
   });
   if (worn) {
     wear(t, 0, top - F * 0.2, W, textH + F * 0.4, F, seed);
-    g.save();
-    g.shadowColor = gate ? k.shade + "99" : light(fg) ? "rgba(14,8,22,.5)" : "rgba(255,253,246,.45)";
-    g.shadowBlur = F * 0.14; g.shadowOffsetY = F * 0.04;
-    g.drawImage(L, 0, 0);
-    g.restore();
+    const g2 = fgc.getContext("2d");
+    g2.save();
+    g2.shadowColor = gate ? k.shade + "99" : light(fg) ? "rgba(14,8,22,.5)" : "rgba(255,253,246,.45)";
+    g2.shadowBlur = F * 0.14; g2.shadowOffsetY = F * 0.04;
+    g2.drawImage(L, 0, 0);
+    g2.restore();
   }
   const out = { key, canvas: c, w: W, h: H, anchor: gate ? top + textH : H / 2 }; // anchor: the y that m.y places
+  if (glyphs) Object.assign(out, sliceGlyphs(glyphs, W, H), { fg: fgc });
   cache.set(m.id, out);
   return out;
 }

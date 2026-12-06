@@ -221,6 +221,9 @@
   .ed-field .chips { justify-content: flex-start; flex: 1; }
   .ed-field .chips button { padding: 6px 10px; }
   .ed-lbl2 { font-size: 13px; color: var(--dim); min-width: 62px; }
+  .ed-more { border-top: 1px solid var(--line); padding-top: 6px; display: flex; flex-direction: column; gap: 6px; }
+  .ed-more > summary { cursor: pointer; font-size: 14px; color: var(--cream); padding: 4px 0; list-style-position: inside; }
+  .ed-more[open] > summary { margin-bottom: 4px; }
   .ed-ends { display: flex; align-items: center; gap: 6px; flex: 1; font-size: 12px; color: var(--dim); direction: ltr; }
   .ed-ends input { flex: 1; accent-color: var(--hot); }
   .ed-swatches { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -531,7 +534,7 @@
 <!-- REC_VERSION: bump it here, in app.js and in every local import ("?v=") on each publish (docs/phone_recording.md,
      "Updates and the phone's cache"). GitHub Pages lets the phone cache each file for 10 minutes; mixed old/new files
      crashed the page on "טוען…" (25.11). -->
-<meta name="rec-version" content="21">
+<meta name="rec-version" content="22">
 <script>
   // Boot guard: if the page code fails to load or crashes before it starts, say so (with a fresh reload) instead of
   // "טוען…" forever.
@@ -554,6 +557,6 @@
     setTimeout(function () { fail("לקח יותר מדי זמן, אולי אין אינטרנט"); }, 40000);
   })();
 </script>
-<script type="module" src="app.js?v=21" onerror="__recBootFail('קובץ חסר')"></script>
+<script type="module" src="app.js?v=22" onerror="__recBootFail('קובץ חסר')"></script>
 </body>
 </html>
