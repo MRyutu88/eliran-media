@@ -11,23 +11,24 @@
 // videos (a media item with vid, in the "תמונות" strip) and "📚 מדיה" (search the studio's clips, add one as the
 // background or as a pop-up).
 // Text in Hebrew; values from the take are set with textContent.
-import { readTake, PoseTrack } from "./take.js?v=19";
-import { FaceRig } from "./mapping.js?v=19";
-import { BG } from "./avatar.js?v=19";
+import { readTake, PoseTrack } from "./take.js?v=20";
+import { FaceRig } from "./mapping.js?v=20";
+import { BG } from "./avatar.js?v=20";
 import { newEdit, checkEdit, newId, sceneAt, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS, takeToOut, outToTake, outLength,
-         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval, seedEdit, allCuts } from "./edit.js?v=19";
-import { joinsOf, setJoin, JOIN_STYLES, SWAP_DIRS } from "./joins.js?v=19";
-import { cutBuffer, silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=19";
-import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=19";
-import { renderTake, support, SIZES } from "./render.js?v=19";
-import { BodyRig } from "./body.js?v=19";
-import { processVoice, voiceKey } from "./voice.js?v=19";
+         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval, seedEdit, allCuts } from "./edit.js?v=20";
+import { joinsOf, setJoin, JOIN_STYLES, SWAP_DIRS } from "./joins.js?v=20";
+import { cutBuffer, silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=20";
+import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=20";
+import { renderTake, support, SIZES } from "./render.js?v=20";
+import { BodyRig } from "./body.js?v=20";
+import { processVoice, voiceKey } from "./voice.js?v=20";
 import { composite, decode, mediaIds, hitImage, hitVideo, shownAt, segAt, videoNeeds, mixAudio, soundKey, layoutOf,
          SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS,
-         sourceFor, releaseIdle } from "./layers.js?v=19";
-import { addMusic, duckRanges, MUSIC_VOL, MUSIC_DUCK, DUCKS } from "./music.js?v=19";
-import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS } from "./text.js?v=19";
-import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=19";
+         sourceFor, releaseIdle } from "./layers.js?v=20";
+import { addMusic, duckRanges, MUSIC_VOL, MUSIC_DUCK, DUCKS } from "./music.js?v=20";
+import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS, CAT_STYLES, gateY } from "./text.js?v=20";
+import { CATS, DEFAULT_CAT, gradOf, gradColor, gradCss, colorsOf, videoCat } from "./look.js?v=20";
+import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=20";
 
 const $ = (id) => document.getElementById(id);
 const fmtT = (ms) => {
@@ -350,10 +351,12 @@ export function createEditor(ctx) {
     for (const e of edit.effects) item(1, e.id, e.t, e.t + e.dur, EFFECTS[e.type]?.name + (e.dir && (e.type === "enter" || e.type === "exit") ? " " + DIRS[e.dir] : ""), "#FF8FCF");
     // background: segments to the next change
     const bgs = [...edit.bg].sort((a, b) => a.t - b.t);
-    const segs = [{ id: "bg0", t: 0, color: edit.bg0, img: edit.bg0img, vid: edit.bg0vid, layout: edit.bg0layout, vto: edit.bg0vto }, ...bgs];
+    const segs = [{ id: "bg0", t: 0, color: edit.bg0, grad: edit.bg0grad, img: edit.bg0img, vid: edit.bg0vid, layout: edit.bg0layout, vto: edit.bg0vto }, ...bgs];
     segs.forEach((b, i) => {
       const end = segs[i + 1]?.t ?? dur;
+      const gr = gradOf(b.grad);
       const name = b.vid ? (S.videos.get(b.vid) ? "🎬 " + LAYOUTS[layoutOf(b)] + (b.vto != null ? " ✂" : "") : "⚠ וידאו חסר") : b.img ? "🖼 תמונה"
+        : gr ? CATS[gr.cat].name + (gr.night ? " · לילה" : "")
         : COLORS.find((x) => x.color.toLowerCase() === b.color.toLowerCase())?.name || b.color;
       const it = item(2, b.id, b.t, end, name, b.color, light(b.color) ? "#16101C" : "#FFF6EE");
       withThumb(it, b.vid || b.img);
@@ -529,9 +532,10 @@ export function createEditor(ctx) {
     if (seg.vid) { // a change while a video plays: the same video goes on (to change the layout mid-video)
       b = { ...goOn(seg, t), layout: layoutOf(seg) === "full" ? "split" : "full" };
     } else {
-      const cur = sceneAt(S.edit, S.tv, stage).bg.toLowerCase();
-      const color = (COLORS.find((c) => c.color.toLowerCase() !== cur && c.color !== BG) || COLORS[1]).color;
-      b = { id: newId(), t, color, fade: 0 };
+      // the next category's gradient (version 20), in the same light or night as the one before
+      const keys = Object.keys(CATS), o = gradOf(seg.grad) || { cat: keys[keys.length - 1], night: false };
+      const grad = keys[(keys.indexOf(o.cat) + 1) % keys.length] + (o.night ? "/night" : "");
+      b = { id: newId(), t, color: gradColor(grad), grad, fade: 0 };
     }
     S.edit.bg.push(b); changed(before); select(b.id);
   };
@@ -647,14 +651,28 @@ export function createEditor(ctx) {
         chips("התאמה", [["cover", "ממלאת את המסך"], ["contain", "כולה, צבע מסביב"]], it.fit === "contain" ? "contain" : "cover", (v) => { it.fit = v; }),
         chips("תנועה", [[false, "סטטית"], [true, "זום איטי"]], !!it.kb, (v) => { it.kb = v; }),
       );
+      // the category gradients (version 20, the post look), light and night, then the plain colors
+      for (const [label, night] of [[it.img || it.vid ? "מסביב: צבעי קטגוריה" : "צבעי קטגוריה", false], ["לילה", true]]) {
+        const wrap = el("div", "ed-field"), row = el("div", "ed-swatches");
+        wrap.append(el("span", "ed-lbl2", label), row);
+        for (const [k, c] of Object.entries(CATS)) {
+          const grad = k + (night ? "/night" : ""), b = el("button", "sw sw-grad");
+          b.style.background = gradCss(grad);
+          b.title = b.ariaLabel = c.name + (night ? " · לילה" : "");
+          b.setAttribute("aria-pressed", String(it.grad === grad));
+          b.onclick = () => { const before = snap(); it.grad = grad; it.color = gradColor(grad); changed(before); sheet(); };
+          row.append(b);
+        }
+        body.append(wrap);
+      }
       const wrap = el("div", "ed-field"), row = el("div", "ed-swatches");
-      wrap.append(el("span", "ed-lbl2", it.img || it.vid ? "צבע מסביב" : "צבע"), row);
+      wrap.append(el("span", "ed-lbl2", "צבע אחד"), row);
       for (const c of COLORS) {
         const b = el("button", "sw");
         b.style.background = c.color;
         b.title = b.ariaLabel = c.name;
-        b.setAttribute("aria-pressed", String(c.color.toLowerCase() === it.color.toLowerCase()));
-        b.onclick = () => { const before = snap(); it.color = c.color; changed(before); sheet(); };
+        b.setAttribute("aria-pressed", String(!it.grad && c.color.toLowerCase() === it.color.toLowerCase()));
+        b.onclick = () => { const before = snap(); it.grad = undefined; it.color = c.color; changed(before); sheet(); };
         row.append(b);
       }
       body.append(wrap);
@@ -912,7 +930,7 @@ export function createEditor(ctx) {
     wrap.append(el("span", "ed-lbl2", "להקליד"), ta);
     body.append(wrap, buttons("", [["✎ פזר על הדיבור", spread]]));
     if (!subs?.words?.length) return;
-    const st = subStyle(subs), set = (k, v) => { S.edit.subs.style = { ...(S.edit.subs.style || {}), [k]: v }; };
+    const st = subStyle(subs, S.edit), set = (k, v) => { S.edit.subs.style = { ...(S.edit.subs.style || {}), [k]: v }; };
     const fw = el("div", "ed-field"), fr = el("div", "chips");
     fw.append(el("span", "ed-lbl2", "גופן"), fr);
     for (const [k, f] of Object.entries(FONTS)) {
@@ -1427,6 +1445,10 @@ export function createEditor(ctx) {
     out.push(wrap);
     out.push(chips("סגנון", Object.entries(TEXT_STYLES).map(([k, v]) => [k, v.name]), it.style, (v) => {
       const d = TEXT_STYLES[v]; it.style = v; it.font = d.font; it.color = d.color; it.size = d.size;
+      // on a category gradient (version 20): the video's category; a gate goes across the bottom, in front of Eliran
+      if (CAT_STYLES.includes(v)) { it.cat = CATS[it.cat] ? it.cat : videoCat(S.edit) || DEFAULT_CAT; if (v === "box") it.color = colorsOf(it.cat).g[1]; }
+      else delete it.cat;
+      if (v === "gate") { it.x = 0.5; it.rot = 0; it.layer = "front"; it.y = gateY(it); }
     }));
     const fw = el("div", "ed-field"), fr = el("div", "chips");
     fw.append(el("span", "ed-lbl2", "גופן"), fr);
@@ -1438,14 +1460,28 @@ export function createEditor(ctx) {
       fr.append(b);
     }
     out.push(fw);
+    if (CAT_STYLES.includes(it.style)) { // the category gradient of a gate's panel or a box (version 20)
+      const gw = el("div", "ed-field"), gr = el("div", "ed-swatches");
+      gw.append(el("span", "ed-lbl2", it.style === "gate" ? "צבעי הפאנל" : "צבע התיבה"), gr);
+      for (const [k, c] of Object.entries(CATS)) {
+        const b = el("button", "sw sw-grad");
+        b.style.background = `linear-gradient(${c.g[2]}, ${c.g[1]} 50%, ${c.g[0]})`;
+        b.title = b.ariaLabel = c.name;
+        b.setAttribute("aria-pressed", String(it.cat === k));
+        b.onclick = () => { const bf = snap(); it.cat = k; if (it.style === "box") it.color = c.g[1]; changed(bf); sheet(); };
+        gr.append(b);
+      }
+      out.push(gw);
+    }
     const cw = el("div", "ed-field"), cr = el("div", "ed-swatches");
-    cw.append(el("span", "ed-lbl2", it.style === "box" ? "צבע התיבה" : it.style === "mark" ? "צבע המרקר" : "צבע"), cr);
+    const boxed = it.style === "box" || it.style === "mark";
+    cw.append(el("span", "ed-lbl2", it.style === "box" ? "או צבע אחד" : it.style === "mark" ? "צבע המרקר" : it.style === "gate" ? "צבע הכותרת" : "צבע"), cr);
     for (const c of TEXT_COLORS) {
       const b = el("button", "sw");
       b.style.background = c.color;
       b.title = b.ariaLabel = c.name;
-      b.setAttribute("aria-pressed", String(c.color.toLowerCase() === String(it.color).toLowerCase()));
-      b.onclick = () => { const bf = snap(); it.color = c.color; changed(bf); sheet(); };
+      b.setAttribute("aria-pressed", String((!boxed || !it.cat) && c.color.toLowerCase() === String(it.color).toLowerCase()));
+      b.onclick = () => { const bf = snap(); it.color = c.color; if (it.style === "box") delete it.cat; changed(bf); sheet(); };
       cr.append(b);
     }
     out.push(cw);

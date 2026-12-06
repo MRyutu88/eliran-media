@@ -7,11 +7,12 @@
 // the caller has set to the right time first (videoNeeds: the editor asks without waiting, the render waits).
 // Layouts per segment: "full" (the video on the whole frame, Eliran over it), "split" (video in the top half, Eliran in
 // the bottom half on the segment color), "corner" (a small window in front of Eliran, dragged like an image).
-import { BG } from "./avatar.js?v=19";
-import { drawVideo } from "./video.js?v=19";
-import { textCanvas, charCount, REF } from "./text.js?v=19";
-import { drawSubs } from "./subs.js?v=19";
-import { softLimit } from "./music.js?v=19";
+import { BG } from "./avatar.js?v=20";
+import { drawVideo } from "./video.js?v=20";
+import { textCanvas, charCount, REF } from "./text.js?v=20";
+import { drawSubs } from "./subs.js?v=20";
+import { softLimit } from "./music.js?v=20";
+import { fillGrad } from "./look.js?v=20";
 
 export const MAX_SIDE = 2048; // decode size cap: enough for 1080x1920 with the slow zoom, small enough for a phone
 export const ANIMS = { pop: "צץ", slide: "החלקה", fade: "הופעה", cut: "חיתוך" };
@@ -59,7 +60,8 @@ export async function decode(blob) {
 // The segments as {t, color, img?, fit?, kb?, vid?, vfrom?, vto?, vend?, layout?, vol?, vx?, vy?, vw?}: the start
 // (bg0*) then the changes, by time.
 // lib / approved (version 13): the studio library id and the approval flag of a suggested clip (edit.js).
-export const SEG_KEYS = ["img", "fit", "kb", "vid", "vfrom", "vto", "vend", "layout", "vol", "vx", "vy", "vw", "lib", "approved"];
+// grad (version 20): a category gradient behind everything, look.js ("gaming" or "gaming/night"; color stays a plain color).
+export const SEG_KEYS = ["grad", "img", "fit", "kb", "vid", "vfrom", "vto", "vend", "layout", "vol", "vx", "vy", "vw", "lib", "approved"];
 export function segments(edit) {
   const start = { id: "bg0", t: 0, color: edit.bg0 || BG, fade: 0 };
   for (const k of SEG_KEYS) start[k] = edit["bg0" + k];
@@ -154,8 +156,7 @@ function drawCorner(g, w, h, seg, t, videos, alpha, selected) {
   }
 }
 function drawSeg(g, w, h, seg, t, bitmaps, videos) {
-  g.fillStyle = seg.color || BG;
-  g.fillRect(0, 0, w, h);
+  if (!fillGrad(g, w, h, seg.grad)) { g.fillStyle = seg.color || BG; g.fillRect(0, 0, w, h); }
   if (seg.vid) { drawSegVideo(g, w, h, seg, t, videos); return; }
   const bmp = seg.img ? bitmaps?.get(seg.img) : null;
   if (!bmp) return;
@@ -253,8 +254,8 @@ function drawImage(g, w, h, m, st, bmp, selected) {
 // ---- texts (version 10, text.js) -------------------------------------------------------------------------------
 // The text's box at full size in output pixels: {cx, cy, dw, dh} (dw/dh from its canvas, drawn for a REF-wide frame).
 function textBox(m, w, h) {
-  const c = textCanvas(m);
-  return { cx: (m.x ?? 0.5) * w, cy: (m.y ?? 0.45) * h, dw: c.w * w / REF, dh: c.h * w / REF };
+  const c = textCanvas(m); // (a gate's y is the bottom of its lines, text.js gateY)
+  return { cx: (m.x ?? 0.5) * w, cy: (m.y ?? 0.45) * h - (c.anchor - c.h / 2) * w / REF, dw: c.w * w / REF, dh: c.h * w / REF };
 }
 function drawText(g, w, h, m, st, selected) {
   const box = textBox(m, w, h), c = textCanvas(m, st.chars);
@@ -379,7 +380,8 @@ export function hitImage(edit, t, fx, fy, bitmaps, videos) {
   const front = (l) => l.filter((m) => m.layer !== "back").reverse(), back = (l) => l.filter((m) => m.layer === "back").reverse();
   const order = [...front(texts), ...front(imgs), ...back(texts), ...back(imgs)];
   for (const m of order) {
-    const st = stateAt(m, t), box = st && (m.text != null ? textBox(m, 1, 1) : boxOf(m, picOf(m, bitmaps, videos), 1, 1));
+    const st = stateAt(m, t), tb = st && m.text != null ? textBox(m, 1, 16 / 9) : null; // (a 9:16 frame in widths, so a gate's lift is right)
+    const box = st && (tb ? { ...tb, cy: tb.cy * 9 / 16 } : boxOf(m, picOf(m, bitmaps, videos), 1, 1));
     if (!box) continue;
     // into the image's own frame (aspect 9:16 kept: x in widths, y in heights -> both in widths)
     const px = (fx - box.cx - st.dx), py = (fy - box.cy - st.dy) * 16 / 9;

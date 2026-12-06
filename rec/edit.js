@@ -36,6 +36,12 @@
 //              "suez"|"fredoka", color "#rrggbb" (the letters, or the box / highlight for box and mark), size = font size
 //              as a fraction of the frame width, x/y/rot as for images, anim as for images or "type" (letter by letter),
 //              layer "front"|"back". Texts are drawn above the images of the same layer. }
+//     Since page version 20 (the post look, look.js; optional fields):
+//     bg0grad / grad on a change: a category gradient ("gaming", or "gaming/night" for the dark one); color stays the
+//              gradient's main color. A new edit opens on DEFAULT_CAT's gradient. The video's category = bg0grad's.
+//     texts:   style "gate" too (the "שער" panel: the category gradient with a hand-cut top edge across the frame, the
+//              lines filling its width), cat = the gradient of a "gate" or "box" (absent: a box in its plain color, a
+//              gate in the video's category), font "secular" too. subs.style.hot absent = the category's light color.
 //
 // Version 2 (the Studio, docs/studio.md; 05.12). Everything of version 1 stays as is, and every time is still on the
 // take's clock. A version 1 edit is read as version 2 with the new fields empty (checkEdit). New fields:
@@ -78,15 +84,16 @@
 //              the other way; slow = 600 ms instead of 350), "cut" (a plain cut, as before version 19).
 //     joinStyle: the style of every join without its own `join` (absent = "smooth").
 // A new optional field = same version; a changed meaning = a new version (readers refuse newer versions).
-import { BG } from "./avatar.js?v=19";
-import { joinsOf } from "./joins.js?v=19";
+import { BG } from "./avatar.js?v=20";
+import { joinsOf } from "./joins.js?v=20";
+import { DEFAULT_CAT, gradColor } from "./look.js?v=20";
 
 export const EDIT_VERSION = 2;
-export const SUB_STYLE = { font: "rubik", color: "#FFF6EE", hot: "#FFD23F", size: 0.075, y: 0.52, words: 4 };
+export const SUB_STYLE = { font: "secular", color: "#FFFDF6", hot: "#FFD23F", size: 0.075, y: 0.52, words: 4 };
 
 // Background colors: the brand palette (templates/brand.css) first, then green for keying.
 export const COLORS = [
-  { name: "סגול כהה", color: BG }, { name: "שזיף", color: "#5B2140" }, { name: "דיו", color: "#16101C" },
+  { name: "לילה", color: "#1B1030" }, { name: "סגול כהה", color: BG }, { name: "דיו", color: "#16101C" },
   { name: "פטל", color: "#E8456B" }, { name: "אפרסק", color: "#F6B48A" }, { name: "קרם", color: "#FFF6EE" },
   { name: "צהוב", color: "#FFD23F" }, { name: "טורקיז", color: "#3DD9C9" }, { name: "סגול", color: "#C77DFF" },
   { name: "ירוק ליים", color: "#A6E35A" }, { name: "ורוד", color: "#FF8FCF" }, { name: "ירוק מפתח", color: "#00B140" },
@@ -104,7 +111,7 @@ export const newId = () => Date.now().toString(36) + (seq++).toString(36);
 export function newEdit(take) {
   const shot = take?.header?.settings?.framing === "close" ? "close" : "body";
   return { format: "eliran-edit", version: EDIT_VERSION, updated: Date.now(),
-           cam0: { shot, zoom: 1, panX: 0, panY: 0 }, camera: [], effects: [], bg0: BG, bg: [], media: [], texts: [],
+           cam0: { shot, zoom: 1, panX: 0, panY: 0 }, camera: [], effects: [], bg0: gradColor(DEFAULT_CAT), bg0grad: DEFAULT_CAT, bg: [], media: [], texts: [],
            cuts: [], markers: [], subs: null, music: null, sources: [], drops: [], joins: [] };
 }
 // A take recorded in segments (version 19): its pause points and thrown-away takes from the performance file's header

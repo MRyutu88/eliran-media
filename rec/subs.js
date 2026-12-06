@@ -3,17 +3,24 @@
 // top of everything in every editor and render frame (layers.js composite). The words come from the transcript (the
 // PC's Whisper through the studio repo, or a project), or are typed and spread over the speech (spreadWords).
 // Pages and layout are plain functions, so Node tests run them; drawing needs a 2D context.
-import { FONTS } from "./text.js?v=19";
-import { SUB_STYLE, isCut, takeToOut } from "./edit.js?v=19";
+import { FONTS } from "./text.js?v=20";
+import { SUB_STYLE, isCut, takeToOut } from "./edit.js?v=20";
+import { colorsOf, videoCat } from "./look.js?v=20";
 
 const GAP_MS = 700;   // a pause longer than this starts a new page
 const HOLD_MS = 350;  // a page stays this long after its last word (unless the next one starts first)
 const WRAP = 0.9;     // the widest page, as a fraction of the frame width (wider: the font is scaled down)
-const INK = "#16101C";
+const SHADE = "rgba(14,8,22,.55)"; // the thin edge under the letters
 export const SUB_SPOTS = { top: { name: "למעלה", y: 0.2 }, mid: { name: "באמצע", y: 0.52 }, low: { name: "למטה", y: 0.74 } };
-export const SUB_COLORS = ["#FFF6EE", "#FFD23F", "#3DD9C9", "#FF8FCF", "#A6E35A", "#E8456B", "#FFFFFF"];
+// white and cream, the brand yellow, then the light end of each category's gradient (look.js), then two strong ones
+export const SUB_COLORS = ["#FFFDF6", "#FFF6EE", "#FFD23F", "#F2F06B", "#C9F2A0", "#FFE08A", "#FFF3A6", "#FFB6EC", "#FFC4E0", "#FFD98A", "#3DD9C9", "#FF5D8F"];
 
-export const subStyle = (subs) => ({ ...SUB_STYLE, ...(subs?.style || {}) });
+// The style with the defaults; with the edit, the spoken word's color defaults to the light end of the video's category
+export const subStyle = (subs, edit) => {
+  const st = { ...SUB_STYLE, ...(subs?.style || {}) }, cat = videoCat(edit);
+  if (!subs?.style?.hot && cat) st.hot = colorsOf(cat).hot;
+  return st;
+};
 const words = (subs) => [...(subs?.words || [])].filter((x) => String(x.w || "").trim()).sort((a, b) => a.t - b.t);
 
 // The pages: [{i, from, to, show, words: [{w, t, d, ref}]}] (ref = the word object in subs.words, for editing).
@@ -105,14 +112,15 @@ export function layoutLine(list, meas, space) {
   return { items, width, dir: pageDir };
 }
 
-// Draws the subtitle page of take time t into g (w x h output pixels): Rubik (or the style's font) in the style color
-// with an ink outline, the spoken word in the hot color and a little bigger.
+// Draws the subtitle page of take time t into g (w x h output pixels): Secular One (or the style's font) in the style
+// color on a soft dark shadow with a thin dark edge (version 20, the post look; before: a thick ink outline), the spoken
+// word in the hot color and a little bigger.
 export function drawSubs(g, w, h, edit, t, pages) {
   const subs = edit.subs;
   if (!subs?.words?.length) return;
   const p = pageAt(subs, t, pages || subPages(subs, edit));
   if (!p) return;
-  const st = subStyle(subs), font = FONTS[st.font] || FONTS.rubik;
+  const st = subStyle(subs, edit), font = FONTS[st.font] || FONTS.secular || FONTS.rubik;
   let F = Math.max(8, st.size * w);
   const fontStr = (px) => `${font.weight} ${px}px "${font.family}", system-ui, sans-serif`;
   g.save();
@@ -129,8 +137,10 @@ export function drawSubs(g, w, h, edit, t, pages) {
     g.save();
     g.translate(cx, y); g.scale(k, k);
     g.direction = dir; g.textAlign = "center"; // a sign-only word ("2.") in the page's direction: ".2" in Hebrew
-    g.lineWidth = F * 0.2; g.strokeStyle = INK;
+    g.shadowColor = "rgba(14,8,22,.8)"; g.shadowBlur = F * 0.3; g.shadowOffsetY = F * 0.05;
+    g.lineWidth = F * 0.09; g.strokeStyle = SHADE;
     g.strokeText(text, 0, F * 0.03);
+    g.shadowColor = "transparent";
     g.fillStyle = hot ? st.hot : st.color;
     g.fillText(text, 0, F * 0.03);
     g.restore();
