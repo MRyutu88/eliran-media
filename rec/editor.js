@@ -11,26 +11,26 @@
 // videos (a media item with vid, in the "תמונות" strip) and "📚 מדיה" (search the studio's clips, add one as the
 // background or as a pop-up).
 // Text in Hebrew; values from the take are set with textContent.
-import { readTake, PoseTrack } from "./take.js?v=25";
-import { FaceRig } from "./mapping.js?v=25";
-import { BG } from "./avatar.js?v=25";
+import { readTake, PoseTrack } from "./take.js?v=26";
+import { FaceRig } from "./mapping.js?v=26";
+import { BG } from "./avatar.js?v=26";
 import { newEdit, checkEdit, newId, sceneAt, sceneOut, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS, takeToOut, outToTake, outLength,
-         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval, seedEdit, allCuts, moveItems } from "./edit.js?v=25";
-import { seqOf, outView } from "./seq.js?v=25";
-import { joinsOf, setJoin, JOIN_STYLES, SWAP_DIRS } from "./joins.js?v=25";
-import { silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=25";
-import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=25";
-import { renderTake, support, SIZES } from "./render.js?v=25";
-import { BodyRig } from "./body.js?v=25";
-import { processVoice, voiceKey } from "./voice.js?v=25";
+         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval, seedEdit, allCuts, moveItems } from "./edit.js?v=26";
+import { seqOf, outView } from "./seq.js?v=26";
+import { joinsOf, setJoin, JOIN_STYLES, SWAP_DIRS } from "./joins.js?v=26";
+import { silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=26";
+import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=26";
+import { renderTake, support, SIZES } from "./render.js?v=26";
+import { BodyRig } from "./body.js?v=26";
+import { processVoice, voiceKey } from "./voice.js?v=26";
 import { composite, decode, mediaIds, hitImage, hitVideo, shownAt, segAt, videoNeeds, mixAudio, soundKey, layoutOf,
          SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS,
-         sourceFor, releaseIdle } from "./layers.js?v=25";
-import { addMusic, duckRanges, MUSIC_VOL, MUSIC_DUCK, DUCKS } from "./music.js?v=25";
-import { IDLES, TEXT_IDLES, AMTS, BURSTS, AMBS } from "./fx.js?v=25";
-import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS, CAT_STYLES, gateY } from "./text.js?v=25";
-import { CATS, DEFAULT_CAT, gradOf, gradColor, gradCss, colorsOf, videoCat } from "./look.js?v=25";
-import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=25";
+         sourceFor, releaseIdle } from "./layers.js?v=26";
+import { addMusic, duckRanges, MUSIC_VOL, MUSIC_DUCK, DUCKS } from "./music.js?v=26";
+import { IDLES, TEXT_IDLES, AMTS, BURSTS, AMBS } from "./fx.js?v=26";
+import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS, CAT_STYLES, gateY } from "./text.js?v=26";
+import { CATS, DEFAULT_CAT, gradOf, gradColor, gradCss, colorsOf, videoCat } from "./look.js?v=26";
+import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=26";
 
 const $ = (id) => document.getElementById(id);
 const fmtT = (ms) => {
@@ -62,7 +62,7 @@ export function createEditor(ctx) {
     comp: $("ed-comp"),
     sheet: $("ed-sheet"), shTitle: $("ed-sh-title"), shBody: $("ed-sh-body"), shHere: $("ed-sh-here"),
     shDel: $("ed-sh-del"), shOk: $("ed-sh-ok"), close: $("ed-close"), render: $("ed-render"), saved: $("ed-saved"),
-    rSheet: $("render"), rOpts: $("r-opts"), rNote: $("r-note"), rGo: $("r-go"), rCancel: $("r-cancel"),
+    rSheet: $("render"), rOpts: $("r-opts"), rNote: $("r-note"), rGo: $("r-go"), rGoAll: $("r-go-all"), rCancel: $("r-cancel"),
     rBar: $("r-bar"), rFill: $("r-fill"), rText: $("r-text"),
   };
   let S = null; // the open editor: {rec, data, pose, edit, dur, tv, k, playing, sel, ...}
@@ -1895,6 +1895,12 @@ export function createEditor(ctx) {
     }
     ui.rGo.disabled = false;
     const np = pendingIds().size;
+    // clips Claude placed still wait for approval: say it on the main button, not only in the note (06.12: they
+    // were silently missing from the video). The approval is the user's tap; "רנדר בלי הקליפים" leaves them out.
+    ui.rGoAll.hidden = !np;
+    if (np) ui.rGoAll.textContent = np === 1 ? "✓ אשר את הקליפ ורנדר" : `✓ אשר את ${np} הקליפים ורנדר`;
+    ui.rGo.textContent = np ? "רנדר בלי הקליפים" : "התחל רנדר";
+    ui.rGo.classList.toggle("main", !np);
     ui.rNote.textContent = (np ? `⏳ ${np === 1 ? "קליפ אחד עוד ממתין" : `${np} קליפים עוד ממתינים`} לאישור ולא ${np === 1 ? "ייכנס" : "ייכנסו"} לסרטון. ` : "") +
       (S.edit.cuts.length ? `הסרטון ${fmtT(outDur())} אחרי החיתוך. ` : "") +
       (S.buffer ? "" : "אין קול בהקלטה הזאת. ") +
@@ -1922,11 +1928,21 @@ export function createEditor(ctx) {
   }
   let job = null;
   ui.rCancel.onclick = () => { if (job) job.cancel = true; else ui.rSheet.hidden = true; };
+  ui.rGoAll.onclick = () => {
+    if (!S || S.rendering) return;
+    const mids = [...pendingIds()];
+    if (mids.length) {
+      const before = snap();
+      for (const mid of mids) setClipApproval(S.edit, mid, true);
+      changed(before);
+    }
+    ui.rGo.onclick();
+  };
   ui.rGo.onclick = async () => {
     if (!S || S.rendering) return;
     S.rendering = true;
     job = { cancel: false };
-    ui.rGo.hidden = true;
+    ui.rGo.hidden = true; ui.rGoAll.hidden = true;
     ui.rBar.hidden = false;
     ui.rFill.style.width = "0%";
     ui.rText.textContent = "מתחיל…";
