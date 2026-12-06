@@ -5,7 +5,7 @@
 // Every function here is a pure function of the time (no state that builds up), with its randomness fixed by an id
 // (look.js seedOf), so scrubbing back and forth, the preview and the frame-by-frame render all show the same frame.
 // Sprites, noise tiles and the paper texture are drawn once and cached. layers.js composite calls all of this.
-import { seedOf, rng, colorsOf, gradOf, mixHex, NIGHT } from "./look.js?v=24";
+import { seedOf, rng, colorsOf, gradOf, mixHex, NIGHT } from "./look.js?v=25";
 
 const TAU = Math.PI * 2;
 const clamp01 = (x) => Math.min(1, Math.max(0, x));

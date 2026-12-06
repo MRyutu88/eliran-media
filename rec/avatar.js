@@ -105,8 +105,10 @@ export function createStage(canvas) {
     camera.position.set(c.x, c.y, c.z + c.dist);
     camera.lookAt(c.x, c.y, c.z);
     const b = c.box;
-    if (b && (b.x || b.y || b.w !== 1 || b.h !== 1)) camera.setViewOffset(b.w, b.h, -b.x, -b.y, 1, 1);
-    else if (camera.view?.enabled) camera.clearViewOffset();
+    // in 9:16 units: setViewOffset sets camera.aspect = fullWidth / fullHeight, which must stay 9:16 (fractions made it
+    // 1:1 and stretched him, and clearViewOffset does not put it back)
+    if (b && (b.x || b.y || b.w !== 1 || b.h !== 1)) camera.setViewOffset(b.w * 9, b.h * 16, -b.x * 9, -b.y * 16, 9, 16);
+    else if (camera.view?.enabled || camera.aspect !== W / H) { camera.clearViewOffset(); camera.aspect = W / H; camera.updateProjectionMatrix(); }
   }
   // Effects (edit.js): an offset/turn/scale on the whole model, and hidden when out of frame. All zero = as recorded.
   function place(f) { fx = f; compose(); }
