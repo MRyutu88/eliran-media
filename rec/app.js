@@ -3,24 +3,24 @@
 // (play, share, save, delete) -> "נגן מחדש" drives Eliran from the file, and can record that to a new video ->
 // "ערוך" opens the timeline editor on the take (editor.js), which renders the edit offline to an MP4 (render.js).
 // Text in Hebrew; values from files are set with textContent.
-import { createStage } from "./avatar.js?v=23";
-import { createTracker } from "./tracking.js?v=23";
-import { FaceRig } from "./mapping.js?v=23";
-import { startRecording, pickType, frameDrawn } from "./recorder.js?v=23";
-import { TakeWriter, readTake, createReplay, appendTake, EXT } from "./take.js?v=23";
-import { checkEdit, newEdit, seedEdit, redoEdit } from "./edit.js?v=23";
-import { createEditor } from "./editor.js?v=23";
-import { mediaIds } from "./layers.js?v=23";
-import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, buryPreset, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=23";
-import { createStudio } from "./studio.js?v=23";
-import { createTicket } from "./ticket.js?v=23";
-import { desk, initDesk } from "./desk.js?v=23";
-import { createPC } from "./pc.js?v=23";
-import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=23";
+import { createStage } from "./avatar.js?v=24";
+import { createTracker } from "./tracking.js?v=24";
+import { FaceRig } from "./mapping.js?v=24";
+import { startRecording, pickType, frameDrawn } from "./recorder.js?v=24";
+import { TakeWriter, readTake, createReplay, appendTake, EXT } from "./take.js?v=24";
+import { checkEdit, newEdit, seedEdit, redoEdit } from "./edit.js?v=24";
+import { createEditor } from "./editor.js?v=24";
+import { mediaIds } from "./layers.js?v=24";
+import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, buryPreset, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=24";
+import { createStudio } from "./studio.js?v=24";
+import { createTicket } from "./ticket.js?v=24";
+import { desk, initDesk } from "./desk.js?v=24";
+import { createPC } from "./pc.js?v=24";
+import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=24";
 
 // Must match <meta name="rec-version"> in index.html. A different value = the phone mixed cached files from two
 // versions: reload once with a fresh URL (index.html then comes fresh and asks for matching files).
-const REC_VERSION = "23";
+const REC_VERSION = "24";
 if (document.querySelector('meta[name="rec-version"]')?.content !== REC_VERSION) {
   const key = "rec-reload-" + REC_VERSION;
   if (!sessionStorage.getItem(key)) {

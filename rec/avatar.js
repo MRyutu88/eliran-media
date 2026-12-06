@@ -98,10 +98,15 @@ export function createStage(canvas) {
     if (!vrm) return;
     view(shot(mode));
   }
-  // The camera at {x, y, dist, z}: looking straight along -Z at (x, y, z) from dist away.
+  // The camera at {x, y, dist, z}: looking straight along -Z at (x, y, z) from dist away. c.box (the editor and the
+  // render, layers.js eliranAt) = where that 9:16 shot sits in the frame, as fractions: the view is widened around it,
+  // so a smaller Eliran (the bottom half of "split") is drawn whole, not cut at the edges of a small 9:16 picture.
   function view(c) {
     camera.position.set(c.x, c.y, c.z + c.dist);
     camera.lookAt(c.x, c.y, c.z);
+    const b = c.box;
+    if (b && (b.x || b.y || b.w !== 1 || b.h !== 1)) camera.setViewOffset(b.w, b.h, -b.x, -b.y, 1, 1);
+    else if (camera.view?.enabled) camera.clearViewOffset();
   }
   // Effects (edit.js): an offset/turn/scale on the whole model, and hidden when out of frame. All zero = as recorded.
   function place(f) { fx = f; compose(); }

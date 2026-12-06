@@ -7,13 +7,13 @@
 // the caller has set to the right time first (videoNeeds: the editor asks without waiting, the render waits).
 // Layouts per segment: "full" (the video on the whole frame, Eliran over it), "split" (video in the top half, Eliran in
 // the bottom half on the segment color), "corner" (a small window in front of Eliran, dragged like an image).
-import { BG } from "./avatar.js?v=23";
-import { drawVideo } from "./video.js?v=23";
-import { textCanvas, charCount, REF } from "./text.js?v=23";
-import { drawSubs } from "./subs.js?v=23";
-import { softLimit } from "./music.js?v=23";
-import { fillGrad, seedOf } from "./look.js?v=23";
-import { screenAt, drawSpeed, drawFlash, applyGlitch, applyImpact, idleAt, letterAt, drawBurst, BURST_MS, drawAmbient, hash } from "./fx.js?v=23";
+import { BG } from "./avatar.js?v=24";
+import { drawVideo } from "./video.js?v=24";
+import { textCanvas, charCount, REF } from "./text.js?v=24";
+import { drawSubs } from "./subs.js?v=24";
+import { softLimit } from "./music.js?v=24";
+import { fillGrad, seedOf } from "./look.js?v=24";
+import { screenAt, drawSpeed, drawFlash, applyGlitch, applyImpact, idleAt, letterAt, drawBurst, BURST_MS, drawAmbient, hash } from "./fx.js?v=24";
 
 export const MAX_SIDE = 2048; // decode size cap: enough for 1080x1920 with the slow zoom, small enough for a phone
 export const ANIMS = { pop: "צץ", slide: "החלקה", fade: "הופעה", cut: "חיתוך", stamp: "חותמת", drop: "נופל", spin: "מסתובב" }; // stamp / drop / spin: version 22
@@ -123,6 +123,14 @@ function eliranBox(seg, w, h) {
   if (layoutOf(seg) !== "split") return { x: 0, y: 0, w, h };
   const bh = h / 2, bw = bh * 9 / 16;
   return { x: (w - bw) / 2, y: h / 2, w: bw, h: bh };
+}
+// Where Eliran sits at output time t, as fractions of the frame ({x, y, w, h}; a fade between layouts moves it).
+// The stage camera widens its view by this (avatar.js view, c.box), so the avatar canvas always covers the whole frame
+// and nothing of him is cut at the box's edges (the brim / ear went past a narrow 9:16 box in "split", 06.12).
+export function eliranAt(edit, t) {
+  const at = segAt(edit, t), q = smooth(at.p), a = eliranBox(at.cur, 9, 16), b = at.prev ? eliranBox(at.prev, 9, 16) : a;
+  const lerp = (k) => b[k] + (a[k] - b[k]) * q;
+  return { x: lerp("x") / 9, y: lerp("y") / 16, w: lerp("w") / 9, h: lerp("h") / 16 };
 }
 // A source of sw x sh fitted into the box: cover (fills it, cut at the edges) or contain (whole).
 function fitIn(sw, sh, x, y, bw, bh, cover) {
@@ -412,9 +420,8 @@ export function composite(g, w, h, edit, t, gl, bitmaps, opts = {}, videos = nul
   drawBackground(g, w, h, at, t, bitmaps, videos);
   drawImages(g, w, h, edit, t, bitmaps, videos, "back", opts.sel);
   drawTexts(g, w, h, edit, t, "back", opts.sel);
-  const a = eliranBox(at.cur, w, h), b = at.prev ? eliranBox(at.prev, w, h) : a; // a fade between layouts moves the box
-  const lerp = (k) => b[k] + (a[k] - b[k]) * q;
-  g.drawImage(gl, lerp("x"), lerp("y"), lerp("w"), lerp("h"));
+  // Eliran: the canvas covers the whole frame; the camera already placed him in his box (eliranAt, sceneOut)
+  g.drawImage(gl, 0, 0, w, h);
   if (at.prev && layoutOf(at.prev) === "corner") drawCorner(g, w, h, at.prev, t, videos, 1 - q, false);
   if (layoutOf(at.cur) === "corner") drawCorner(g, w, h, at.cur, t, videos, q, opts.sel === at.cur.id);
   drawImages(g, w, h, edit, t, bitmaps, videos, "front", opts.sel);

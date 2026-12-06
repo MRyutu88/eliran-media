@@ -108,10 +108,11 @@
 //     bg changes and the start (bg0amb, bg0ambAmt): amb = the live background "bokeh" | "sparkle" | "grain" | "paper" |
 //              "dots" | "checks", ambAmt 0.5 | 1 | 1.5.
 // A new optional field = same version; a changed meaning = a new version (readers refuse newer versions).
-import { BG } from "./avatar.js?v=23";
-import { joinsOf } from "./joins.js?v=23";
-import { DEFAULT_CAT, gradColor } from "./look.js?v=23";
-import { seqOf, outView, normCuts, allCuts } from "./seq.js?v=23";
+import { BG } from "./avatar.js?v=24";
+import { joinsOf } from "./joins.js?v=24";
+import { eliranAt } from "./layers.js?v=24";
+import { DEFAULT_CAT, gradColor } from "./look.js?v=24";
+import { seqOf, outView, normCuts, allCuts } from "./seq.js?v=24";
 
 export const EDIT_VERSION = 2;
 export const SUB_STYLE = { font: "secular", color: "#FFFDF6", hot: "#FFD23F", size: 0.075, y: 0.52, words: 4 };
@@ -449,7 +450,7 @@ export function backgroundAt(edit, t) {
 export function sceneOut(edit, o, stage) {
   const J = joinsOf(edit), v0 = outView(edit);
   const v = cameraAt(v0, o, stage.shots, J.flipAt(o)), { fx, zoom } = effectsAt(v0, o, stage.size, stage.shots, J.fx);
-  return { view: { ...v, dist: v.dist / zoom }, fx, bg: backgroundAt(v0, o) };
+  return { view: { ...v, dist: v.dist / zoom, box: eliranAt(v0, o) }, fx, bg: backgroundAt(v0, o) };
 }
 // The same at take time t (where t plays).
 export const sceneAt = (edit, t, stage) => sceneOut(edit, takeToOut(edit, t), stage);
