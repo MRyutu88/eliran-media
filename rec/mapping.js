@@ -123,6 +123,9 @@ export class FaceRig {
              head: { ...this.head }, pos: { ...this.pos }, offsetPos: this.offsetPos && { ...this.offsetPos },
              lastSeen: this.lastSeen - t0, filters };
   }
+  // Version 19: at the start of a recorded segment (after a pause) the smoothing starts over, so the first detection
+  // is taken as it is (the live rig kept tracking while paused; a replay would otherwise lag from the old pose).
+  resetFilters() { for (const f of this.filters.values()) { f.x = null; f.dx = 0; } }
   restore(s) {
     this.mirror = s.mirror; this.offset = { ...s.offset }; this.base = { ...s.base }; this.target = { ...s.target };
     this.head = { ...s.head }; this.lastSeen = s.lastSeen;

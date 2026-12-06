@@ -10,7 +10,7 @@ const typing = (t) => !!t && (t.isContentEditable || t.tagName === "TEXTAREA" ||
 const OVERLAYS = [["render", "r-cancel"], ["settings", "set-close"], ["result", "again"], ["studio", "st-close"], ["takes", "takes-close"]];
 const overlay = () => OVERLAYS.find(([id]) => !$(id).hidden);
 
-// ctx: {editor, importTakes(files), addClips(files), say(text, bad)}
+// ctx: {editor, importTakes(files), addClips(files), say(text, bad), live: {active(), toggle(), retake(), stop()}}
 export function initDesk(ctx) {
   const { editor } = ctx;
   const editing = () => editor.active && !editor.rendering;
@@ -22,6 +22,13 @@ export function initDesk(ctx) {
       if (typing(e.target)) { e.target.blur(); return; }
       if (o) { if (!(o[0] === "render" && editor.rendering)) $(o[1]).click(); } // a running render is stopped only by its button
       else if (editing()) editor.cmd.escape();
+      return;
+    }
+    // while recording (version 19): Space = pause / go on, R = "↺ שוב", Enter = finish
+    const live = ctx.live;
+    if (live?.active() && !editing() && !overlay() && !typing(e.target) && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const act = e.code === "Space" ? live.toggle : e.code === "KeyR" ? live.retake : e.code === "Enter" || e.code === "NumpadEnter" ? live.stop : null;
+      if (act) { e.preventDefault(); if (!e.repeat) { if (e.target?.tagName === "BUTTON") e.target.blur(); act(); } }
       return;
     }
     if (!editing() || overlay() || typing(e.target) || e.altKey) return;

@@ -12,14 +12,15 @@
 // that wait for approval are left out (edit.js withoutPending), subtitles are drawn (subs.js), and the MP4 is written
 // as Blob parts (moov at the end) instead of one ArrayBuffer, so a 5-minute take does not hold the file in memory.
 import { Muxer, StreamTarget } from "mp4-muxer";
-import { sceneAt, applyScene, outToTake, outLength, withoutPending } from "./edit.js?v=18";
-import { cutBuffer } from "./cuts.js?v=18";
-import { subPages } from "./subs.js?v=18";
-import { processVoice } from "./voice.js?v=18";
-import { composite, mixAudio, videoNeeds, sourceFor, releaseIdle } from "./layers.js?v=18";
-import { addMusic, duckRanges } from "./music.js?v=18";
-import { audioOf } from "./video.js?v=18";
-import { loadFonts } from "./text.js?v=18";
+import { sceneAt, applyScene, outToTake, outLength, withoutPending } from "./edit.js?v=19";
+import { joinsOf } from "./joins.js?v=19";
+import { cutBuffer } from "./cuts.js?v=19";
+import { subPages } from "./subs.js?v=19";
+import { processVoice } from "./voice.js?v=19";
+import { composite, mixAudio, videoNeeds, sourceFor, releaseIdle } from "./layers.js?v=19";
+import { addMusic, duckRanges } from "./music.js?v=19";
+import { audioOf } from "./video.js?v=19";
+import { loadFonts } from "./text.js?v=19";
 
 const PHYS_DT = 1 / 60, SETTLE = 90; // physics step; steps at the start pose before frame 0 so the hat is at rest
 const CUT_SETTLE = 30; // at a cut (version 13) the hat starts again from rest and settles at the new pose
@@ -111,7 +112,8 @@ export async function renderTake({ stage, pose, edit: draft, take, opts, voice, 
   stage.setSize(w * ss, h * ss);
   stage.background(null); // Eliran on a transparent clear; the background is a layer
   const vrm = stage.vrm, gl = stage.renderer.domElement;
-  const setAt = (o) => { const t = outToTake(edit, o); pose.at(t); applyScene(stage, sceneAt(edit, t, stage)); }; // o = output ms
+  const J = joinsOf(edit); // version 19: smooth joins blend the pose (take.js atOut); the others reset the hat
+  const setAt = (o) => { const t = outToTake(edit, o); pose.atOut(o, J); applyScene(stage, sceneAt(edit, t, stage)); }; // o = output ms
   try {
     vrm.springBoneManager?.reset();
     setAt(0);
@@ -124,7 +126,7 @@ export async function renderTake({ stage, pose, edit: draft, take, opts, voice, 
       const o = f * 1000 / fps, t = outToTake(edit, o); // output time -> take time (the cuts left out)
       // physics: fixed 1/60 s steps up to this frame, the pose/effects set at each step's time
       while (physT + PHYS_DT * 1000 <= o + 1e-6) {
-        const jump = outToTake(edit, physT + PHYS_DT * 1000) - outToTake(edit, physT) > PHYS_DT * 1000 + 1;
+        const jo = J.at(physT, physT + PHYS_DT * 1000), jump = !!jo && jo.style !== "smooth";
         physT += PHYS_DT * 1000;
         setAt(physT);
         if (jump) { vrm.springBoneManager?.reset(); for (let i = 0; i < CUT_SETTLE; i++) vrm.update(PHYS_DT); } // over a cut

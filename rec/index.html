@@ -51,6 +51,12 @@
          transform: scaleX(-1); border: 2px solid var(--line); background: #000; }
   #rec-dot { position: absolute; top: 14px; inset-inline-start: 18px; background: var(--raspberry); color: #fff; font-weight: 700;
              border-radius: 999px; padding: 4px 12px; font-size: 15px; }
+  #rec-dot.paused { background: var(--card); color: var(--cream); border: 2px solid var(--raspberry); }
+  /* version 19: the ghost (the last kept frame, to line up with while paused) and the 3-2-1 count */
+  #rec-ghost { position: absolute; pointer-events: none; opacity: .35; border-radius: 14px; mix-blend-mode: screen; }
+  #rec-count { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; cursor: pointer;
+               font-size: 140px; font-weight: 800; color: var(--cream); text-shadow: 0 4px 24px rgba(0,0,0,.6); }
+  #rec-ctl button { flex: 1; }
   #status { position: absolute; inset-inline: 24px; bottom: 16px; text-align: center; background: rgba(22,16,28,.82);
             border-radius: 12px; padding: 10px 12px; font-size: 15px; }
   #status.bad { color: var(--raspberry); }
@@ -163,6 +169,10 @@
   /* version 13: cut marks on the ruler, the part being marked for a cut, pending clips, blocks inside a cut */
   .it.cutmark { top: 0; bottom: auto; height: 18px; width: 22px; padding: 0; line-height: 18px; text-align: center; font-size: 12px;
                 background: var(--raspberry); color: #fff; border-radius: 9px; z-index: 2; }
+  /* version 19: a take thrown away while recording (🎬; faded when brought back) and a pause point (⏸) */
+  .it.cutmark.dropmark { background: var(--hot); color: #16101C; }
+  .it.cutmark.dropmark.off { opacity: .5; }
+  .it.cutmark.joinmark { background: var(--card); color: var(--cream); border: 1px solid var(--cream); }
   .ed-range { position: absolute; top: 18px; bottom: 0; background: rgba(232,69,107,.28); border-inline: 2px solid var(--raspberry);
               pointer-events: none; z-index: 1; }
   .it.pending { background-image: repeating-linear-gradient(135deg, rgba(255,210,63,.55) 0 6px, transparent 6px 12px) !important;
@@ -332,7 +342,9 @@
   <canvas id="view" width="720" height="1280"></canvas>
   <canvas id="ed-comp" width="720" height="1280"></canvas>
   <video id="cam" playsinline muted hidden></video>
+  <canvas id="rec-ghost" width="720" height="1280" hidden></canvas>
   <div id="rec-dot" hidden>● 0:00</div>
+  <div id="rec-count" hidden aria-live="assertive" title="לחיצה = מתחילים עכשיו"></div>
   <div id="prompter" hidden>
     <div class="pr-bar"><b id="pr-title"></b><button id="pr-auto" aria-label="גלילה אוטומטית בזמן הקלטה"></button><button id="pr-size" aria-label="גודל הטקסט">אא</button><button id="pr-hide">▲</button><button id="pr-close" aria-label="לסגור את הטיקט">✕</button></div>
     <div id="pr-text" dir="auto"></div>
@@ -345,6 +357,11 @@
   <button id="pick" class="main" hidden>בחר קובץ VRM מהטלפון</button>
   <button id="start" class="main" hidden>הפעל מצלמה ומיקרופון</button>
   <button id="record" class="main" hidden>● התחל הקלטה</button>
+  <div id="rec-ctl" class="row" hidden>
+    <button id="rec-pause">⏸ השהה</button>
+    <button id="rec-retake" hidden title="מוחק את הקטע האחרון (נשאר לשחזור בעורך) ומקליט אותו שוב">↺ שוב</button>
+    <button id="rec-ghost-btn" hidden aria-pressed="true" title="הפריים האחרון שנשמר, שקוף, כדי לחזור לאותה תנוחה">👻 רוח ✓</button>
+  </div>
   <div id="replay-bar" hidden>
     <p id="rp-title">▶ מנגן מחדש</p>
     <div class="row">
@@ -494,7 +511,7 @@
 <!-- REC_VERSION: bump it here, in app.js and in every local import ("?v=") on each publish (docs/phone_recording.md,
      "Updates and the phone's cache"). GitHub Pages lets the phone cache each file for 10 minutes; mixed old/new files
      crashed the page on "טוען…" (25.11). -->
-<meta name="rec-version" content="18">
+<meta name="rec-version" content="19">
 <script>
   // Boot guard: if the page code fails to load or crashes before it starts, say so (with a fresh reload) instead of
   // "טוען…" forever.
@@ -517,6 +534,6 @@
     setTimeout(function () { fail("לקח יותר מדי זמן, אולי אין אינטרנט"); }, 40000);
   })();
 </script>
-<script type="module" src="app.js?v=18" onerror="__recBootFail('קובץ חסר')"></script>
+<script type="module" src="app.js?v=19" onerror="__recBootFail('קובץ חסר')"></script>
 </body>
 </html>

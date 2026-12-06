@@ -42,6 +42,10 @@ function collect(rec, fallbackType) {
 // time base of the performance file), stop() ends the take, done resolves
 // {video: {blob, type, startMs}, audio: {blob, type, startMs} | null, ms}. startMs = the recorder's own start event
 // relative to t0. Stops by itself after maxMs. onTick(elapsedMs) ~4 times a second.
+// Version 19, recording in segments: pause() / resume() pause both recorders (Chrome leaves the paused time out of
+// the files, checked 06.12: 2 s + 2.5 s paused + 2 s = 3.96 s of audio, no gap), so the take is one clock that does
+// not run while paused: toTake(now) = page time -> take time, elapsed() = recorded ms (maxMs counts that), and
+// drop() (while paused) marks the last segment as a thrown-away take ("↺ שוב"). done also gives {segments, drops}.
 // separateAudio: also record an audio track alone (live takes; a replay re-record already has its audio in the file):
 // rawTrack when given (the mic before the voice changer, so the voice can be changed later), else audioTrack.
 export function startRecording(canvas, audioTrack, { maxMs, onTick, separateAudio = false, rawTrack = null } = {}) {
@@ -69,10 +73,45 @@ export function startRecording(canvas, audioTrack, { maxMs, onTick, separateAudi
   liveTrack = track;
   rec.start(1000);
   arec?.start(1000);
-  const tick = setInterval(() => onTick?.(performance.now() - t0), 250);
-  let ended = false, stopAt = null;
+  let ended = false, stopAt = null, pausedMs = 0, pausedAt = null, resumedAt = t0, segStart = 0;
+  const segments = [], drops = [];
+  const elapsed = () => ((pausedAt ?? stopAt ?? performance.now()) - t0 - pausedMs);
+  // A loop frame's rAF time can be a little before the click that resumed: never before the resume point.
+  const toTake = (now) => Math.max(now, resumedAt) - t0 - pausedMs;
+  const max = maxMs ?? 90_000;
+  const tick = setInterval(() => onTick?.(elapsed()), 250);
+  let cap = setTimeout(() => stop(), max);
+  function pause() {
+    if (ended || pausedAt != null) return false;
+    pausedAt = performance.now();
+    clearTimeout(cap);
+    liveTrack = null;
+    try { rec.pause(); arec?.pause(); } catch (e) { console.warn("pause", e); }
+    segments.push({ from: segStart, to: elapsed() });
+    return true;
+  }
+  function resume() {
+    if (ended || pausedAt == null) return false;
+    const now = performance.now();
+    pausedMs += now - pausedAt; pausedAt = null; resumedAt = now;
+    segStart = elapsed();
+    cap = setTimeout(() => stop(), Math.max(0, max - segStart));
+    try { rec.resume(); arec?.resume(); } catch (e) { console.warn("resume", e); }
+    liveTrack = track;
+    return true;
+  }
+  // While paused: the last segment becomes a thrown-away take (its data stays in the file; the editor leaves it out).
+  function drop() {
+    if (pausedAt == null) return null;
+    const last = [...segments].reverse().find((s) => !drops.some((d) => d.from === s.from));
+    if (!last || last.to - last.from < 1) return null;
+    drops.push({ ...last });
+    return last;
+  }
   function stop() {
     if (ended) return;
+    if (pausedAt == null) segments.push({ from: segStart, to: elapsed() });
+    else { pausedMs += performance.now() - pausedAt; pausedAt = null; }
     ended = true;
     stopAt = performance.now();
     clearInterval(tick); clearTimeout(cap);
@@ -80,7 +119,6 @@ export function startRecording(canvas, audioTrack, { maxMs, onTick, separateAudi
     if (rec.state !== "inactive") rec.stop();
     if (arec && arec.state !== "inactive") arec.stop();
   }
-  const cap = setTimeout(stop, maxMs ?? 90_000);
   const done = Promise.all([videoDone, audioDone]).then(([v, a]) => {
     stream.getTracks().forEach((t) => t.stop()); // the clones and the canvas track; the live mic stays on
     aStream?.getTracks().forEach((t) => t.stop());
@@ -88,8 +126,10 @@ export function startRecording(canvas, audioTrack, { maxMs, onTick, separateAudi
     return {
       video: { blob: v.blob, type: v.type, startMs: rel(v) },
       audio: a && a.blob.size ? { blob: a.blob, type: a.type, startMs: rel(a) } : null,
-      ms: (stopAt ?? performance.now()) - t0,
+      ms: (stopAt ?? performance.now()) - t0 - pausedMs,
+      segments: segments.filter((s) => s.to - s.from >= 1), drops,
     };
   }).catch((e) => { stop(); throw e; });
-  return { t0, stop, done };
+  return { t0, stop, done, pause, resume, drop, toTake, elapsed, get paused() { return pausedAt != null; },
+           get segments() { return segments; }, get drops() { return drops; } };
 }

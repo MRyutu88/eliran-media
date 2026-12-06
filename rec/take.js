@@ -14,17 +14,20 @@
 //                                                   order], matrix[16] (MediaPipe facialTransformationMatrix, column-major)
 //       "render"   Float64[render.count]            render frame times, ms since t0 (one video frame each)
 //       "audio"    raw bytes of the mic recording (header.audio.type), when there was a mic
-import { MAPPING } from "./mapping.js?v=18";
-import { STEP_MS, OUT_LEN } from "./body.js?v=18";
+import { MAPPING } from "./mapping.js?v=19";
+import { STEP_MS, OUT_LEN } from "./body.js?v=19";
 const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
 
 const MAGIC = "ELIRANPF", VERSION = 1;
 export const EXT = "eliperf";
 
 // Collects a live take. now = the loop's rAF time (the same value given to rig.update).
+// clock (version 19, recording in segments): page time -> take time (recorder.js ctl.toTake: the paused time left
+// out, so the take is one unbroken clock). The page does not call det/frame while the recording is paused.
 export class TakeWriter {
-  constructor(t0, rig, info) {
+  constructor(t0, rig, info, clock = null) {
     this.t0 = t0;
+    this.clock = clock || ((now) => now - t0);
     this.start = rig.snapshot(t0);
     this.info = info;
     this.frames = [];   // {t, shapes|null, matrix|null}
@@ -33,17 +36,17 @@ export class TakeWriter {
     this.shapeNames = null;
   }
   det(now, face) {
-    const t = now - this.t0;
+    const t = this.clock(now);
     if (face && !this.shapeNames) this.shapeNames = Object.keys(face.shapes);
     this.frames.push({ t, shapes: face?.shapes ?? null, matrix: face?.matrix ? Float32Array.from(face.matrix) : null });
   }
-  frame(now) { this.render.push(now - this.t0); }
+  frame(now) { this.render.push(this.clock(now)); }
   // A setting changed during the take. It is placed right after the last detection so a replay applies it in the
   // same order as live (a click handler runs between two loop frames; its clock time can be earlier than the next
   // frame's rAF time). `at` keeps the real clock time.
   event(type, data) {
     const last = this.frames.length ? this.frames[this.frames.length - 1].t : this.start.lastSeen;
-    this.events.push({ t: last + 0.001, at: performance.now() - this.t0, type, ...data });
+    this.events.push({ t: last + 0.001, at: this.clock(performance.now()), type, ...data });
   }
 
   // -> Blob of the whole file. rec = the recorder result ({video, audio, ms}).
@@ -64,6 +67,10 @@ export class TakeWriter {
       format: "eliran-performance", version: VERSION, created: new Date().toISOString(),
       timeBase: "ms since t0 = performance.now() when the take's recorders were started",
       durationMs: rec.ms,
+      // version 19: the recorded segments ("⏸ השהה" / "● המשך"; contiguous on the take clock, which stops while
+      // paused) and the takes thrown away with "↺ שוב" (also segments, left out by the editor: edit.js seedEdit)
+      segments: rec.segments || [{ from: 0, to: rec.ms }],
+      drops: rec.drops || [],
       shapes: names,
       det: { count: n, stride, layout: "flags, shapes[shapes.length], matrix[16] column-major" },
       render: { count: render.length },
@@ -139,10 +146,12 @@ export function createReplay(take, rig, { onUpdate, onDet } = {}) {
     ...take.header.events.filter((e) => e.type !== "frame").map((e) => ({ ...e, kind: "event" })),
     ...take.frames.map((f) => ({ ...f, kind: "det" })),
   ].sort((a, b) => a.t - b.t || (a.kind === "event" ? -1 : 1));
-  let i = 0;
+  let i = 0, b = 0;
+  const breaks = (take.header.segments || []).slice(1).map((s) => s.from); // version 19: segment starts
   function feed(tv) {
     while (i < items.length && items[i].t <= tv) {
       const it = items[i++];
+      if (it.kind === "det" && b < breaks.length && it.t >= breaks[b]) { while (b < breaks.length && it.t >= breaks[b]) b++; rig.resetFilters?.(); }
       if (it.kind === "det") { rig.update(it.face, it.t); if (it.face) onUpdate?.(it.t); onDet?.(it.t, !!it.face); }
       else if (it.type === "mirror") rig.mirror = it.value;
       else if (it.type === "calib") rig.setCalibration(it.offset, it.base, it.offsetPos);
@@ -162,6 +171,11 @@ export function createReplay(take, rig, { onUpdate, onDet } = {}) {
 //   settled start) and at(t) interpolates that grid: still stateless, and two renders give the same frames.
 //   setBody() reruns it when the settings change (90 s = 5400 steps).
 const GAP_MS = 120, SETTLE_STEPS = 120;
+// Version 19, smooth joins (joins.js): how long the jump between the pose before a join and the pose after it takes
+// to fade out, per channel: the mouth fast (the lips stay on the voice), eyes/brows/cheeks medium, head, position
+// and body slow. A big jump (head > 5° or position > 2 cm) also gets a blink centred on the join.
+const D_MOUTH = 60, D_FACE = 150, D_BODY = 300, BLINK_MS = 90, BIG_RAD = 5 * Math.PI / 180, BIG_CM = 2;
+const smoothstep = (u) => u * u * (3 - 2 * u);
 export class PoseTrack {
   // body = a BodyRig (body.js) or null.
   constructor(take, rig, body = null) {
@@ -183,11 +197,28 @@ export class PoseTrack {
     this.seen = Float64Array.from(rows, (r) => r.seen);
     this.v = rows.map((r) => r.v);
     this.lostMs = take.header.mapping?.LOST_MS ?? 400;
+    // version 19: the pause points (segment starts); the pose is never interpolated across one (two detections a few
+    // ms apart on the take clock can be seconds apart in real life)
+    this.breaks = (take.header.segments || []).slice(1).map((s) => s.from);
+    // and from a segment start until its first detection with a face (up to 500 ms), that face's pose (not the
+    // previous segment's last one, which a replay rig still holds)
+    this.breakFace = this.breaks.map((b) => {
+      let k = this.find(b);
+      while (k < this.t.length && (this.t[k] < b || this.seen[k] !== this.t[k])) k++;
+      return k < this.t.length && this.t[k] - b < 500 ? k : -1;
+    });
     this.out = new Float32Array(n + 6);
     this.durationMs = take.header.durationMs;
     this.jaw = this.names.indexOf("jawOpen");
     this.body = body;
     this.buildBody();
+    // the full pose vector: [expressions..., head xyz, pos xyz, body (OUT_LEN)]
+    const L = n + 6 + OUT_LEN;
+    this.full = new Float32Array(L);
+    this.tmp = Array.from({ length: 12 }, () => new Float32Array(L));
+    this.decay = new Float32Array(L).fill(D_BODY);
+    this.names.forEach((k, i) => { this.decay[i] = /^(mouth|jaw|tongue)/.test(k) ? D_MOUTH : D_FACE; });
+    this.blinks = this.names.map((k, i) => (/^eyeBlink/.test(k) ? i : -1)).filter((i) => i >= 0);
   }
   // The body over the whole take, one output vector per 1/60 s step (grid[i] = time i * STEP_MS).
   buildBody() {
@@ -217,28 +248,78 @@ export class PoseTrack {
     return lo;
   }
   // Sets the rig's target/head to the pose at time t (ms since t0) and writes it (and the body) to the model.
-  at(time) {
+  at(time) { this.vec(time, this.full); this.write(this.full); }
+  // The pose at take time t into dst (the full vector, no writing).
+  vec(time, dst) {
     this.sample(time);
-    const out = this.out, n = this.names.length;
-    const rig = this.rig, em = rig.vrm.expressionManager;
-    this.names.forEach((name, c) => { rig.target[name] = out[c]; em.setValue(name, out[c]); });
-    rig.head = { x: out[n], y: out[n + 1], z: out[n + 2] };
-    rig.pos = { x: out[n + 3], y: out[n + 4], z: out[n + 5] };
-    rig.writeBones();
+    const n6 = this.names.length + 6;
+    dst.set(this.out, 0);
     if (this.grid) {
       const steps = this.grid.length / OUT_LEN, f = clampN(time / STEP_MS, 0, steps - 1), i = Math.min(steps - 2, Math.floor(f)), w = f - i;
-      const g = this.grid, bo = this.bodyOut, a = i * OUT_LEN, c = a + OUT_LEN;
-      for (let k = 0; k < OUT_LEN; k++) bo[k] = g[a + k] + (g[c + k] - g[a + k]) * w;
-      this.body.write(bo);
+      const g = this.grid, a = i * OUT_LEN, c = a + OUT_LEN;
+      for (let k = 0; k < OUT_LEN; k++) dst[n6 + k] = g[a + k] + (g[c + k] - g[a + k]) * w;
     }
+    return dst;
+  }
+  // Writes a full pose vector to the rig and the model.
+  write(v) {
+    const n = this.names.length, rig = this.rig, em = rig.vrm.expressionManager;
+    this.names.forEach((name, c) => { rig.target[name] = v[c]; em.setValue(name, v[c]); });
+    rig.head = { x: v[n], y: v[n + 1], z: v[n + 2] };
+    rig.pos = { x: v[n + 3], y: v[n + 4], z: v[n + 5] };
+    rig.writeBones();
+    if (this.grid) { this.bodyOut.set(v.subarray(n + 6)); this.body.write(this.bodyOut); }
+  }
+  // Version 19: the pose at OUTPUT time o with the smooth joins blended (J = joins.js joinsOf(edit)), written.
+  atOut(o, J) {
+    const v = this.blended(o, J, 0, this.full), n = this.names.length;
+    for (let c = 0; c < n; c++) v[c] = clampN(v[c], 0, 1);
+    if (this.blinks.length) {
+      let b = 0;
+      for (const j of J.near(o, BLINK_MS)) if (j.style === "smooth" && this.big(j, J)) b = Math.max(b, smoothstep(1 - Math.abs(o - j.o) / BLINK_MS));
+      if (b > 0) for (const c of this.blinks) v[c] = Math.max(v[c], b);
+    }
+    this.write(v);
+  }
+  // The pose at output time o into dst: the take's pose there, plus the jump of the last smooth join fading out. The
+  // pose before that join is itself blended (a join shortly after another one), at most a few levels deep.
+  blended(o, J, depth, dst) {
+    this.vec(J.T(o), dst);
+    const j = J.lastBefore(o, D_BODY);
+    if (!j || j.style !== "smooth" || depth > 4) return dst;
+    const pre = this.blended(j.o - 0.5, J, depth + 1, this.tmp[2 * depth]), aft = this.vec(j.after, this.tmp[2 * depth + 1]);
+    const x = o - j.o, d = this.decay;
+    for (let c = 0; c < dst.length; c++) {
+      const u = x / d[c];
+      if (u < 1) dst[c] += (pre[c] - aft[c]) * (1 - smoothstep(u));
+    }
+    return dst;
+  }
+  // Is the jump at join j big enough for a blink? (cached on the join; joinsOf builds new joins when the edit changes)
+  big(j, J) {
+    if (j.big == null) {
+      const n = this.names.length, a = this.blended(j.o - 0.5, J, 1, this.tmp[10]), b = this.vec(j.after, this.tmp[11]);
+      const dh = Math.max(Math.abs(a[n] - b[n]), Math.abs(a[n + 1] - b[n + 1]), Math.abs(a[n + 2] - b[n + 2]));
+      const dp = Math.hypot(a[n + 3] - b[n + 3], a[n + 4] - b[n + 4], a[n + 5] - b[n + 5]);
+      j.big = dh > BIG_RAD || dp > BIG_CM;
+    }
+    return j.big;
   }
   // The pose at time t into this.out (no writing).
   sample(time) {
-    const i = this.find(time), a = this.v[i], out = this.out;
+    let i = this.find(time);
+    for (let q = this.breaks.length - 1; q >= 0; q--) {
+      if (this.breaks[q] > time) continue;
+      const f = this.breakFace[q];
+      if (f >= 0 && time < this.t[f]) i = f;
+      break;
+    }
+    const a = this.v[i], out = this.out;
     const lost = time - this.seen[i] - this.lostMs;
     const k = lost > 0 ? Math.exp(-4 * lost / 1000) : 1;
     const j = i + 1;
-    const blend = j < this.t.length && this.seen[j] === this.t[j] && this.t[j] - this.t[i] <= GAP_MS && time > this.t[i];
+    const blend = j < this.t.length && this.seen[j] === this.t[j] && this.t[j] - this.t[i] <= GAP_MS && time > this.t[i]
+      && !this.breaks.some((b) => b > this.t[i] && b <= this.t[j]);
     if (blend) {
       const f = (time - this.t[i]) / (this.t[j] - this.t[i]), b = this.v[j];
       for (let c = 0; c < out.length; c++) out[c] = a[c] * k + (b[c] - a[c] * k) * f;

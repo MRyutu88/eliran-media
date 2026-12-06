@@ -64,8 +64,22 @@
 //     Since page version 16 a media item can be a pop-up video instead of an image: vid (media id, kind "video") in
 //     place of img, vfrom / vto (ms into the video: where it starts and ends), vol (0..1, default 0.5), the rest as for
 //     an image. After the video's end (or vto) its last frame stays, silent, until t + dur.
+//     Since page version 19 (optional fields; recording in segments, docs/phone_recording.md, "Pause, segments and
+//     retakes"; joins.js):
+//     drops:   [{id, from, to, on, join?}]  takes the user threw away with "↺ שוב" while recording (take ranges, from the
+//              performance file's header.drops). on !== false = left out of the output like a cut; on: false = restored
+//              ("↺ החזר את הטייק"). "↺ החזר את כל מה שנמחק" and the silences never touch them.
+//     joins:   [{id, t, join?}]  the points where the recording was paused and went on (take time; header.segments).
+//              The take clock does not run while paused, so a pause is a point, not a range.
+//     join:    on a cut, a drop or a pause point: how the output goes over that join, {style, dir?, slow?}: style
+//              "smooth" (Eliran glides from the pose before to the pose after, joins.js / take.js PoseTrack.atOut),
+//              "angle" (the shot flips full <-> close from here to the next angle join), "swap" (he exits to one side
+//              before the join and enters from the other after it; dir "lr" = exits left, enters from the right, "rl"
+//              the other way; slow = 600 ms instead of 350), "cut" (a plain cut, as before version 19).
+//     joinStyle: the style of every join without its own `join` (absent = "smooth").
 // A new optional field = same version; a changed meaning = a new version (readers refuse newer versions).
-import { BG } from "./avatar.js?v=18";
+import { BG } from "./avatar.js?v=19";
+import { joinsOf } from "./joins.js?v=19";
 
 export const EDIT_VERSION = 2;
 export const SUB_STYLE = { font: "rubik", color: "#FFF6EE", hot: "#FFD23F", size: 0.075, y: 0.52, words: 4 };
@@ -91,7 +105,16 @@ export function newEdit(take) {
   const shot = take?.header?.settings?.framing === "close" ? "close" : "body";
   return { format: "eliran-edit", version: EDIT_VERSION, updated: Date.now(),
            cam0: { shot, zoom: 1, panX: 0, panY: 0 }, camera: [], effects: [], bg0: BG, bg: [], media: [], texts: [],
-           cuts: [], markers: [], subs: null, music: null, sources: [] };
+           cuts: [], markers: [], subs: null, music: null, sources: [], drops: [], joins: [] };
+}
+// A take recorded in segments (version 19): its pause points and thrown-away takes from the performance file's header
+// into the edit, once (an edit that already has them is left alone). -> true if something was added.
+export function seedEdit(e, header) {
+  const segs = header?.segments || [], drops = header?.drops || [];
+  if (e.joins?.length || e.drops?.length || (segs.length < 2 && !drops.length)) return false;
+  e.joins = segs.slice(1).map((s, i) => ({ id: "p" + (i + 1), t: Math.round(s.from) }));
+  e.drops = drops.map((d, i) => ({ id: "d" + (i + 1), from: Math.round(d.from), to: Math.round(d.to), on: true }));
+  return true;
 }
 // A stored or received edit -> the current version (missing lists filled in), null if it is not an edit.
 export function checkEdit(e) {
@@ -107,6 +130,8 @@ export function checkEdit(e) {
   e.subs ??= null;
   e.music ??= null;
   e.sources ??= [];
+  e.drops ??= [];
+  e.joins ??= [];
   e.version = EDIT_VERSION; // a version 1 edit has no cuts, so it means the same as version 2
   return e;
 }
@@ -167,10 +192,12 @@ export function normCuts(cuts) {
   }
   return out;
 }
+// Everything left out of the output: the cuts and the thrown-away takes (version 19) that are still out.
+export const allCuts = (edit) => [...(edit.cuts || []), ...(edit.drops || []).filter((d) => d.on !== false)];
 // Output time (ms into the video people see) -> take time. At a cut point the output shows what comes after the cut.
 export function outToTake(edit, t) {
   let take = t;
-  for (const c of normCuts(edit.cuts)) {
+  for (const c of normCuts(allCuts(edit))) {
     if (c.from <= take) take += c.to - c.from;
     else break;
   }
@@ -179,7 +206,7 @@ export function outToTake(edit, t) {
 // Take time -> output time; a take time inside a cut maps to the cut point (where the output jumps over it).
 export function takeToOut(edit, t) {
   let removed = 0;
-  for (const c of normCuts(edit.cuts)) {
+  for (const c of normCuts(allCuts(edit))) {
     if (t >= c.to) removed += c.to - c.from;
     else { if (t > c.from) removed += t - c.from; break; }
   }
@@ -195,22 +222,24 @@ export function mergeCuts(cuts) {
     if (last && c.from <= last.to) {
       last.to = Math.max(last.to, c.to);
       if (!c.auto) delete last.auto;
+      if (!last.join && c.join) last.join = c.join;
     } else {
       const x = { id: c.id || newId(), from: Math.max(0, Math.round(c.from)), to: Math.round(c.to) };
       if (c.auto) x.auto = true;
+      if (c.join) x.join = c.join;
       out.push(x);
     }
   }
   return out;
 }
-export const isCut = (edit, t) => normCuts(edit.cuts).some((c) => t >= c.from && t < c.to);
+export const isCut = (edit, t) => normCuts(allCuts(edit)).some((c) => t >= c.from && t < c.to);
 // The output's length for a take of `takeDur` ms.
 export const outLength = (edit, takeDur) => takeToOut(edit, takeDur);
 // The kept take ranges [{from, to}] (what the output plays, in order).
 export function keptRanges(edit, takeDur) {
   const kept = [];
   let at = 0;
-  for (const c of normCuts(edit.cuts)) {
+  for (const c of normCuts(allCuts(edit))) {
     if (c.from >= takeDur) break;
     if (c.from > at) kept.push({ from: at, to: c.from });
     at = Math.max(at, c.to);
@@ -299,11 +328,14 @@ function mix(a, b, f) {
   return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f,
            dist: Math.exp(Math.log(a.dist) + (Math.log(b.dist) - Math.log(a.dist)) * f) }; // zoom feels even in log
 }
-export function cameraAt(edit, t, shots) {
-  let cur = viewOf(edit.cam0, shots);
+// flip = after an odd number of "angle" joins (joins.js): every key's shot full <-> close.
+const FLIP = { body: "close", close: "body" };
+export function cameraAt(edit, t, shots, flip = false) {
+  const f = (k) => (flip ? { ...k, shot: FLIP[k.shot] || "close" } : k);
+  let cur = viewOf(f(edit.cam0), shots);
   for (const k of sorted(edit.camera)) {
     if (k.t > t) break;
-    const target = viewOf(k, shots), p = k.move > 0 ? clamp01((t - k.t) / k.move) : 1;
+    const target = viewOf(f(k), shots), p = k.move > 0 ? clamp01((t - k.t) / k.move) : 1;
     cur = mix(cur, target, k.ease === "linear" ? p : inOut(p));
   }
   return cur;
@@ -327,18 +359,21 @@ function away(dir, q, size, side) {
   if (dir === "pop") return { sx: Math.max(0.001, 1 - q), sy: Math.max(0.001, 1 - q) };
   return { x: side * q }; // right
 }
-export function effectsAt(edit, t, size, shots) {
+// extra = more effects that are not in the edit (the exits and entries of "swap" joins, joins.js).
+export function effectsAt(edit, t, size, shots, extra = null) {
   const fx = { x: 0, y: 0, rotY: 0, sx: 1, sy: 1, hidden: false };
   let zoom = 1;
   const side = shots ? 2 * shots.body.dist * TAN * 9 / 16 * 0.5 + size.w * 0.6 : size.w * 1.5;
-  const out = inOutState(edit.effects, t);
+  const effects = extra?.length ? [...edit.effects, ...extra] : edit.effects;
+  const out = inOutState(effects, t);
   if (out) { fx.hidden = true; return { fx, zoom }; }
   const add = (o) => {
     if (o.x) fx.x += o.x; if (o.y) fx.y += o.y; if (o.rotY) fx.rotY += o.rotY;
     if (o.sx !== undefined) fx.sx *= o.sx; if (o.sy !== undefined) fx.sy *= o.sy;
   };
-  for (const e of edit.effects) {
+  for (const e of effects) {
     if (t < e.t || t > e.t + e.dur) continue;
+    if (e.type === "exit" && t >= e.t + e.dur) continue; // at its end he is out (inOutState), or an entry starts right there
     const p = clamp01((t - e.t) / e.dur), s = e.strength || 1;
     if (e.type === "punch") {
       const env = p < 0.12 ? outCubic(p / 0.12) : 1 - inOut((p - 0.12) / 0.88);
@@ -375,8 +410,10 @@ export function backgroundAt(edit, t) {
 }
 
 // Everything at time t, for the stage: the view (with the punch zoom), the model placement, the background.
+// The joins (version 19) add the flipped shot of "angle" and the exits/entries of "swap".
 export function sceneAt(edit, t, stage) {
-  const v = cameraAt(edit, t, stage.shots), { fx, zoom } = effectsAt(edit, t, stage.size, stage.shots);
+  const J = joinsOf(edit);
+  const v = cameraAt(edit, t, stage.shots, J.flipAt(t)), { fx, zoom } = effectsAt(edit, t, stage.size, stage.shots, J.fx);
   return { view: { ...v, dist: v.dist / zoom }, fx, bg: backgroundAt(edit, t) };
 }
 // The background is not set on the stage: the editor and the render clear it to transparent and draw the background

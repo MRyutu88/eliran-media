@@ -2,7 +2,7 @@
 // (edit.js) leave take ranges out of the output. This file finds the silences in Eliran's voice ("🔇 הסר שתיקות",
 // all in the browser, no PC) and makes the output's sound: the take-clock mix with the cut parts taken out and a short
 // fade at every join. Plain functions on Float32Arrays, so Node tests can run them (tests/studio/edit_format.mjs).
-import { keptRanges } from "./edit.js?v=18";
+import { keptRanges, allCuts } from "./edit.js?v=19";
 
 // How eager "הסר שתיקות" is: the shortest pause that is cut, and how much quiet is left on each side of it.
 export const SILENCE = {
@@ -99,7 +99,7 @@ export function cutSamples(channels, sr, kept, fadeMs = 6) {
 
 // An AudioBuffer on the take clock -> the output's sound (the cuts taken out); the same buffer when there are none.
 export function cutBuffer(buf, edit, takeMs) {
-  if (!buf || !edit.cuts?.length) return buf;
+  if (!buf || !allCuts(edit).length) return buf;
   const kept = keptRanges(edit, takeMs ?? buf.duration * 1000);
   const chans = cutSamples([...Array(buf.numberOfChannels)].map((_, c) => buf.getChannelData(c)), buf.sampleRate, kept);
   const out = new AudioBuffer({ length: Math.max(1, chans[0].length), numberOfChannels: buf.numberOfChannels, sampleRate: buf.sampleRate });

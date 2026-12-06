@@ -3,23 +3,23 @@
 // (play, share, save, delete) -> "נגן מחדש" drives Eliran from the file, and can record that to a new video ->
 // "ערוך" opens the timeline editor on the take (editor.js), which renders the edit offline to an MP4 (render.js).
 // Text in Hebrew; values from files are set with textContent.
-import { createStage } from "./avatar.js?v=18";
-import { createTracker } from "./tracking.js?v=18";
-import { FaceRig } from "./mapping.js?v=18";
-import { startRecording, pickType, frameDrawn } from "./recorder.js?v=18";
-import { TakeWriter, readTake, createReplay, EXT } from "./take.js?v=18";
-import { createEditor } from "./editor.js?v=18";
-import { mediaIds } from "./layers.js?v=18";
-import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=18";
-import { createStudio } from "./studio.js?v=18";
-import { createTicket } from "./ticket.js?v=18";
-import { desk, initDesk } from "./desk.js?v=18";
-import { createPC } from "./pc.js?v=18";
-import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=18";
+import { createStage } from "./avatar.js?v=19";
+import { createTracker } from "./tracking.js?v=19";
+import { FaceRig } from "./mapping.js?v=19";
+import { startRecording, pickType, frameDrawn } from "./recorder.js?v=19";
+import { TakeWriter, readTake, createReplay, EXT } from "./take.js?v=19";
+import { createEditor } from "./editor.js?v=19";
+import { mediaIds } from "./layers.js?v=19";
+import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=19";
+import { createStudio } from "./studio.js?v=19";
+import { createTicket } from "./ticket.js?v=19";
+import { desk, initDesk } from "./desk.js?v=19";
+import { createPC } from "./pc.js?v=19";
+import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=19";
 
 // Must match <meta name="rec-version"> in index.html. A different value = the phone mixed cached files from two
 // versions: reload once with a fresh URL (index.html then comes fresh and asks for matching files).
-const REC_VERSION = "18";
+const REC_VERSION = "19";
 if (document.querySelector('meta[name="rec-version"]')?.content !== REC_VERSION) {
   const key = "rec-reload-" + REC_VERSION;
   if (!sessionStorage.getItem(key)) {
@@ -34,6 +34,8 @@ const $ = (id) => document.getElementById(id);
 const ui = {
   view: $("view"), cam: $("cam"), status: $("status"), fps: $("fps"), dot: $("rec-dot"), hint: $("hint"),
   pick: $("pick"), input: $("pick-input"), start: $("start"), record: $("record"), chips: $("chips"),
+  recCtl: $("rec-ctl"), recPause: $("rec-pause"), recRetake: $("rec-retake"), recGhost: $("rec-ghost-btn"),
+  ghost: $("rec-ghost"), count: $("rec-count"),
   micRetry: $("mic-retry"), mirror: $("t-mirror"), showCam: $("t-cam"), fBody: $("f-body"), fClose: $("f-close"),
   calib: $("calib"), swap: $("swap"), devices: $("devices"), camSel: $("cam-sel"), micSel: $("mic-sel"), install: $("install"), importBtn: $("takes-import"), importPick: $("takes-pick"), takesBtn: $("takes-btn"), setBtn: $("set-btn"),
   set: $("settings"), setList: $("set-list"), setClose: $("set-close"), setReset: $("set-reset"),
@@ -110,7 +112,7 @@ let monitorOn = false;               // "🎧 לשמוע בזמן אמת"
 const stats = { frames: 0, dets: 0, detMs: 0, t: performance.now(), face: false };
 // For local tests. __rec.trace = [] collects {src, t, target, head} after every face update (live while recording,
 // and in replay), to compare the two.
-window.__rec = { stage, get body() { return body; }, bodySettings, voiceSettings, get presets() { return presets; }, get liveVoice() { return liveVoice; }, get rig() { return rig; }, get tracker() { return tracker; }, get replay() { return rp; }, stats, trace: null };
+window.__rec = { stage, get body() { return body; }, bodySettings, voiceSettings, get presets() { return presets; }, get liveVoice() { return liveVoice; }, get rig() { return rig; }, get liveRec() { return liveRec; }, get tracker() { return tracker; }, get replay() { return rp; }, stats, trace: null };
 const trace = (src, r, t) => window.__rec.trace?.push({ src, t, target: { ...r.target }, head: { ...r.head } });
 
 async function loadModel(blob, name) {
@@ -343,15 +345,116 @@ function lockUi(on) {
   if (!on) listDevices(); // a list of one stays disabled
 }
 
+// ---- recording in segments (version 19, docs/phone_recording.md "Pause, segments and retakes") ----------------
+// "⏸ השהה" pauses both recorders and the performance file (the take clock stops; recorder.js), "● המשך" goes on after a
+// 3-2-1 count, "↺ שוב" (while paused) throws the last segment away (kept in the file as a drop; the editor leaves it
+// out and can bring it back) and records it again after the count. While paused the live tracking goes on, with a
+// "ghost" over it: the last kept frame at 35%, to line the head and body up with it (a smaller jump to blend).
+const snaps = { start: newSnap(), end: newSnap() };
+let snapWant = null, countdown = null, ghostOn = true, ghostSrc = null;
+function newSnap() { const c = document.createElement("canvas"); c.width = 720; c.height = 1280; return c; }
+// The WebGL canvas can only be copied right after a render: the loop calls takeSnap() then.
+function takeSnap() {
+  if (!snapWant) return;
+  const { which, then } = snapWant;
+  snapWant = null;
+  const g = snaps[which].getContext("2d");
+  g.clearRect(0, 0, 720, 1280); g.drawImage(ui.view, 0, 0, 720, 1280);
+  then?.();
+}
+function showGhost(src) {
+  ghostSrc = src;
+  if (src) {
+    const g = ui.ghost.getContext("2d");
+    g.clearRect(0, 0, 720, 1280); g.drawImage(src, 0, 0);
+    const r = ui.view.getBoundingClientRect(), s = ui.view.parentElement.getBoundingClientRect();
+    Object.assign(ui.ghost.style, { left: `${r.left - s.left}px`, top: `${r.top - s.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  }
+  recUi();
+}
+const keptSegs = (c) => c.segments.filter((s) => !c.drops.some((d) => d.from === s.from)).length;
+const segWord = (n) => (n === 1 ? "קטע אחד" : `${n} קטעים`);
+function recUi() {
+  const c = liveRec, paused = !!c?.paused;
+  ui.recCtl.hidden = !c;
+  if (!c) { ui.ghost.hidden = true; ui.count.hidden = true; return; }
+  ui.recPause.textContent = paused ? "● המשך" : "⏸ השהה";
+  ui.recPause.classList.toggle("main", paused);
+  ui.recPause.disabled = !!countdown;
+  ui.recRetake.hidden = !paused;
+  ui.recRetake.disabled = !!countdown || !keptSegs(c);
+  ui.recGhost.hidden = !paused;
+  ui.recGhost.textContent = ghostOn ? "👻 רוח ✓" : "👻 רוח";
+  ui.recGhost.setAttribute("aria-pressed", String(ghostOn));
+  ui.ghost.hidden = !(paused && ghostOn && ghostSrc);
+  recTick(c.elapsed());
+}
+function recTick(ms) {
+  const c = liveRec;
+  if (!c) return;
+  const kept = keptSegs(c);
+  ui.dot.textContent = c.paused ? `⏸ ${fmt(ms)} / ${fmt(MAX_MS)} · ${segWord(kept)}`
+    : `● ${fmt(ms)} / ${fmt(MAX_MS)}${kept ? ` · קטע ${kept + 1}` : ""}`;
+  ui.dot.classList.toggle("paused", c.paused);
+  ui.record.textContent = `■ סיים (${fmt(ms)})`;
+}
+function pauseRec() {
+  const c = liveRec;
+  if (!c || c.paused || countdown) return;
+  c.pause();
+  snapWant = { which: "end", then: () => showGhost(snaps.end) };
+  say("⏸ מושהה. אפשר להתכונן לקטע הבא; ההקלטה ממשיכה מאותה נקודה.");
+  recUi();
+}
+function resumeRec() {
+  const c = liveRec;
+  if (!c || !c.paused || countdown) return;
+  let n = 3;
+  const step = () => {
+    if (n <= 0) { finishCount(); return; }
+    ui.count.textContent = String(n--);
+    countdown.timer = setTimeout(step, 1000);
+  };
+  countdown = { timer: 0 };
+  ui.count.hidden = false;
+  say("");
+  step();
+  recUi();
+}
+function finishCount() {
+  if (!countdown) return;
+  clearTimeout(countdown.timer);
+  countdown = null;
+  ui.count.hidden = true;
+  const c = liveRec;
+  if (c?.paused) { c.resume(); snapWant = { which: "start" }; }
+  ghostSrc = null;
+  recUi();
+}
+function cancelCount() { if (countdown) { clearTimeout(countdown.timer); countdown = null; ui.count.hidden = true; } }
+function retakeRec() {
+  const c = liveRec;
+  if (!c || !c.paused || countdown) return;
+  if (!c.drop()) return;
+  showGhost(snaps.start); // where the thrown-away segment started = the end of the last kept one
+  resumeRec();
+  say("↺ הקטע האחרון הוסר (אפשר להחזיר אותו בעורך). מקליטים אותו שוב.");
+}
+ui.recPause.onclick = () => (liveRec?.paused ? resumeRec() : pauseRec());
+ui.recRetake.onclick = retakeRec;
+ui.recGhost.onclick = () => { ghostOn = !ghostOn; recUi(); };
+ui.count.onclick = finishCount; // a tap skips the count
+addEventListener("resize", () => { if (ghostSrc && !ui.ghost.hidden) showGhost(ghostSrc); });
+
 ui.record.onclick = async () => {
-  if (liveRec) { liveRec.stop(); return; }
+  if (liveRec) { cancelCount(); liveRec.stop(); return; }
   if (busy || !media || !rig) return;
   let ctl;
   try {
     // the video gets the processed voice; the performance file the raw mic (so the voice can be changed later)
     ctl = startRecording(ui.view, liveVoice?.track ?? micTrack(), {
       maxMs: MAX_MS, separateAudio: true, rawTrack: micTrack(),
-      onTick: (ms) => { ui.dot.textContent = `● ${fmt(ms)} / ${fmt(MAX_MS)}`; ui.record.textContent = `■ עצור (${fmt(ms)})`; },
+      onTick: recTick,
     });
   } catch (e) {
     console.error(e);
@@ -359,13 +462,13 @@ ui.record.onclick = async () => {
     return;
   }
   busy = true;
-  take = new TakeWriter(ctl.t0, rig, takeInfo());
+  take = new TakeWriter(ctl.t0, rig, takeInfo(), ctl.toTake);
   liveRec = ctl;
   lockUi(true);
   ui.record.classList.add("rec");
-  ui.record.textContent = "■ עצור (0:00)";
-  ui.dot.textContent = `● 0:00 / ${fmt(MAX_MS)}`;
   ui.dot.hidden = false;
+  ghostSrc = null; snapWant = { which: "start" };
+  recUi();
   try {
     const out = await ctl.done;
     const writer = take;
@@ -378,6 +481,7 @@ ui.record.onclick = async () => {
     const rec = {
       id: String(at), name: `הקלטה ${n}`, base, at, ms: out.ms, kind: "live",
       video: out.video.blob, videoType: out.video.type, perf, dets: writer.frames.length, audio: !!out.audio,
+      ...(out.segments.length > 1 || out.drops.length ? { segs: out.segments.length - out.drops.length, drops: out.drops.length } : {}),
       ...ticket.stamp(),
     };
     await storeTake(rec);
@@ -388,8 +492,10 @@ ui.record.onclick = async () => {
     say("ההקלטה נכשלה בדפדפן הזה.", true);
   } finally {
     take = null; liveRec = null; busy = false;
+    cancelCount(); ghostSrc = null; recUi();
     lockUi(false);
     ui.dot.hidden = true;
+    ui.dot.classList.remove("paused");
     ui.record.classList.remove("rec");
     showMicState();
   }
@@ -432,7 +538,8 @@ function openResult(t) {
   ui.playback.src = lastUrl;
   ui.save.href = lastUrl;
   ui.save.download = f.name;
-  ui.meta.textContent = isolate([t.name, fmt(t.ms), `${(t.video.size / 1e6).toFixed(1)}MB`, t.audio ? "" : "בלי קול", t.videoType]);
+  ui.meta.textContent = isolate([t.name, fmt(t.ms), t.segs ? segWord(t.segs) : "", t.drops ? (t.drops === 1 ? "טייק אחד הוסר" : `${t.drops} טייקים הוסרו`) : "",
+    `${(t.video.size / 1e6).toFixed(1)}MB`, t.audio ? "" : "בלי קול", t.videoType]);
   ui.share.hidden = !(navigator.canShare && navigator.canShare({ files: [f] }));
   ui.resultNote.textContent = t.kind === "render"
     ? "✓ הסרטון הערוך נשמר ב-🎞 הקלטות. הטיוטה נשארת: אפשר לחזור לערוך ולרנדר שוב."
@@ -960,7 +1067,8 @@ ui.setReset.onclick = () => {
 
 // ---- the studio ("🎬 סטודיו", studio.js): send takes, ask the PC for clips, get clips and projects back ----------------
 const studio = createStudio({ idb, allTakes, putTake, putMedia, getMedia, openEditor: (t) => openEditor(t), openSettings, download, say, setTranscript, pc, importTake });
-initDesk({ editor, importTakes, addClips: (files) => studio.addClips(files), say });
+initDesk({ editor, importTakes, addClips: (files) => studio.addClips(files), say,
+  live: { active: () => !!liveRec, toggle: () => (liveRec?.paused ? (countdown ? finishCount() : resumeRec()) : pauseRec()), retake: retakeRec, stop: () => ui.record.click() } });
 
 // "התקנה כאפליקציה" on a computer (the phone has it in Chrome's menu)
 let installEvent = null;
@@ -1024,7 +1132,7 @@ function loop(now) {
         stats.dets++; stats.detMs += r.ms; stats.face = !!r.face;
         if (r.face) window.__rec.shapes = r.face.shapes;
         rig.update(r.face, now);
-        if (take) { take.det(now, r.face); if (r.face) trace("live", rig, now - take.t0); }
+        if (take && !liveRec?.paused) { take.det(now, r.face); if (r.face) trace("live", rig, take.clock(now)); }
       }
     }
     rig?.apply(dt, now);
@@ -1033,7 +1141,8 @@ function loop(now) {
   stage.render(dt);
   if (editor.active) editor.drawn(); // the 2D layers (background, images) around Eliran
   frameDrawn();
-  take?.frame(now);
+  takeSnap();
+  if (!liveRec?.paused) take?.frame(now);
   stats.frames++;
   if (now - stats.t >= 1000) {
     const sec = (now - stats.t) / 1000, fps = stats.frames / sec, tps = stats.dets / sec;
