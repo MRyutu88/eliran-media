@@ -7,13 +7,13 @@
 // the caller has set to the right time first (videoNeeds: the editor asks without waiting, the render waits).
 // Layouts per segment: "full" (the video on the whole frame, Eliran over it), "split" (video in the top half, Eliran in
 // the bottom half on the segment color), "corner" (a small window in front of Eliran, dragged like an image).
-import { BG } from "./avatar.js?v=26";
-import { drawVideo } from "./video.js?v=26";
-import { textCanvas, charCount, REF } from "./text.js?v=26";
-import { drawSubs } from "./subs.js?v=26";
-import { softLimit } from "./music.js?v=26";
-import { fillGrad, seedOf } from "./look.js?v=26";
-import { screenAt, drawSpeed, drawFlash, applyGlitch, applyImpact, idleAt, letterAt, drawBurst, BURST_MS, drawAmbient, hash } from "./fx.js?v=26";
+import { BG } from "./avatar.js?v=27";
+import { drawVideo } from "./video.js?v=27";
+import { textCanvas, charCount, REF } from "./text.js?v=27";
+import { drawSubs } from "./subs.js?v=27";
+import { softLimit } from "./music.js?v=27";
+import { fillGrad, seedOf } from "./look.js?v=27";
+import { screenAt, drawSpeed, drawFlash, applyGlitch, applyImpact, idleAt, letterAt, drawBurst, BURST_MS, drawAmbient, hash } from "./fx.js?v=27";
 
 export const MAX_SIDE = 2048; // decode size cap: enough for 1080x1920 with the slow zoom, small enough for a phone
 export const ANIMS = { pop: "צץ", slide: "החלקה", fade: "הופעה", cut: "חיתוך", stamp: "חותמת", drop: "נופל", spin: "מסתובב" }; // stamp / drop / spin: version 22
@@ -52,6 +52,7 @@ export function mediaIds(edit) {
   for (const b of edit?.bg || []) { if (b.img) ids.add(b.img); if (b.vid) ids.add(b.vid); }
   for (const m of edit?.media || []) { if (m.img) ids.add(m.img); if (m.vid) ids.add(m.vid); }
   if (edit?.music?.track?.startsWith("media:")) ids.add(edit.music.track.slice(6));
+  for (const x of edit?.sfx || []) if (String(x.snd).startsWith("media:")) ids.add(x.snd.slice(6)); // version 23
   return ids;
 }
 

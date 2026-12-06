@@ -11,26 +11,28 @@
 // videos (a media item with vid, in the "תמונות" strip) and "📚 מדיה" (search the studio's clips, add one as the
 // background or as a pop-up).
 // Text in Hebrew; values from the take are set with textContent.
-import { readTake, PoseTrack } from "./take.js?v=26";
-import { FaceRig } from "./mapping.js?v=26";
-import { BG } from "./avatar.js?v=26";
+import { readTake, PoseTrack } from "./take.js?v=27";
+import { FaceRig } from "./mapping.js?v=27";
+import { BG } from "./avatar.js?v=27";
 import { newEdit, checkEdit, newId, sceneAt, sceneOut, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS, takeToOut, outToTake, outLength,
-         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval, seedEdit, allCuts, moveItems } from "./edit.js?v=26";
-import { seqOf, outView } from "./seq.js?v=26";
-import { joinsOf, setJoin, JOIN_STYLES, SWAP_DIRS } from "./joins.js?v=26";
-import { silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=26";
-import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=26";
-import { renderTake, support, SIZES } from "./render.js?v=26";
-import { BodyRig } from "./body.js?v=26";
-import { processVoice, voiceKey } from "./voice.js?v=26";
+         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval, seedEdit, allCuts, moveItems } from "./edit.js?v=27";
+import { seqOf, outView } from "./seq.js?v=27";
+import { joinsOf, setJoin, JOIN_STYLES, SWAP_DIRS } from "./joins.js?v=27";
+import { silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=27";
+import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=27";
+import { renderTake, support, SIZES } from "./render.js?v=27";
+import { BodyRig } from "./body.js?v=27";
+import { processVoice, voiceKey } from "./voice.js?v=27";
 import { composite, decode, mediaIds, hitImage, hitVideo, shownAt, segAt, videoNeeds, mixAudio, soundKey, layoutOf,
          SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS,
-         sourceFor, releaseIdle } from "./layers.js?v=26";
-import { addMusic, duckRanges, MUSIC_VOL, MUSIC_DUCK, DUCKS } from "./music.js?v=26";
-import { IDLES, TEXT_IDLES, AMTS, BURSTS, AMBS } from "./fx.js?v=26";
-import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS, CAT_STYLES, gateY } from "./text.js?v=26";
-import { CATS, DEFAULT_CAT, gradOf, gradColor, gradCss, colorsOf, videoCat } from "./look.js?v=26";
-import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=26";
+         sourceFor, releaseIdle } from "./layers.js?v=27";
+import { addMusic, duckRanges, MUSIC_VOL, MUSIC_DUCK, DUCKS } from "./music.js?v=27";
+import { IDLES, TEXT_IDLES, AMTS, BURSTS, AMBS } from "./fx.js?v=27";
+import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS, CAT_STYLES, gateY } from "./text.js?v=27";
+import { CATS, DEFAULT_CAT, gradOf, gradColor, gradCss, colorsOf, videoCat } from "./look.js?v=27";
+import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=27";
+import { SOUNDS, SFX_VOL, synth, addSfx, sfxOut, sfxMediaIds, loadSounds, saveSounds, soundName } from "./sfx.js?v=27";
+import { loadTitles, saveTitles, shownTitles, hiddenBuiltins, describe, applyTitle, captureTitle, putTitle, dropTitle, restoreBuiltins } from "./titles.js?v=27";
 
 const $ = (id) => document.getElementById(id);
 const fmtT = (ms) => {
@@ -38,8 +40,8 @@ const fmtT = (ms) => {
   return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`;
 };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const ROW = { takes: 0, camera: 1, effects: 2, bg: 3, media: 4, text: 5, subs: 6, markers: 7, music: 8 }; // music: only when there is one; takes since version 21
-const PANELS = ["cuts", "subs", "music", "library"]; // panels that are not an item on the strips
+const ROW = { takes: 0, camera: 1, effects: 2, bg: 3, media: 4, text: 5, subs: 6, markers: 7, sfx: 8, music: 9 }; // sfx / music: only when there are some (music moves up without sfx); takes since version 21, sfx since 23
+const PANELS = ["cuts", "subs", "music", "library", "titles"]; // panels that are not an item on the strips
 const RULER = 18, ROW_H = 25; // version 21: 25 (was 28), so the takes row fits in about the old height
 const secs = (ms) => (ms / 1000).toFixed(1);
 const light = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); return r * 0.3 + g * 0.59 + b * 0.11 > 150; };
@@ -59,6 +61,7 @@ export function createEditor(ctx) {
     addCam: $("ed-add-cam"), addFx: $("ed-add-fx"), addBg: $("ed-add-bg"), addImg: $("ed-add-img"), addText: $("ed-add-text"), pick: $("ed-pick"),
     add2: $("ed-add2"), addCut: $("ed-add-cut"), addHold: $("ed-add-hold"), addMark: $("ed-add-mark"), addSubs: $("ed-add-subs"), pending: $("ed-pending"),
     pickVid: $("ed-pick-vid"), pickAudio: $("ed-pick-audio"), addMusic: $("ed-add-music"), addLib: $("ed-add-lib"),
+    addTitle: $("ed-add-title"), addSfx: $("ed-add-sfx"),
     comp: $("ed-comp"),
     sheet: $("ed-sheet"), shTitle: $("ed-sh-title"), shBody: $("ed-sh-body"), shHere: $("ed-sh-here"),
     shDel: $("ed-sh-del"), shOk: $("ed-sh-ok"), close: $("ed-close"), render: $("ed-render"), saved: $("ed-saved"),
@@ -85,7 +88,8 @@ export function createEditor(ctx) {
           playing: false, sel: null, undo: [], buffer: null, raw: null, voiceKey: null, src: null, rendering: false,
           bmp: new Map(), thumbs: new Map(), videos: new Map(), sounds: new Map(), mix: null, mixKey: null, notes: new Map(),
           outMix: null, outKey: null, pages: subPages(edit.subs, edit), cutA: null, silLevel: "normal", subText: "",
-          track: null, trackId: null, trackJob: Promise.resolve(), tracks: null, library: null, libQ: "" };
+          track: null, trackId: null, trackJob: Promise.resolve(), tracks: null, library: null, libQ: "",
+          sfxFiles: new Map() }; // version 23: the user's sound files in edit.sfx, media id -> {blob, buf, ms}
     // the take time at the playhead; setting it (older code, tests) moves the playhead there on the output clock
     Object.defineProperty(S, "tv", { get() { return this._tv; }, set(t) { this._tv = t; this.o = O(t); this.at = null; } });
     await loadMedia(mediaIds(edit));
@@ -99,6 +103,7 @@ export function createEditor(ctx) {
     }
     remix();
     loadTrack(); // the music file may still be coming from the studio: it joins the sound when it is here
+    loadSfxFiles();
     showSaved(rec.edit ? "saved" : "new");
     ctx.say("");
     ui.title.textContent = rec.name;
@@ -161,12 +166,17 @@ export function createEditor(ctx) {
   function recut() {
     if (!S) return;
     const m = S.edit.music, tr = m && S.track?.id === m.track ? S.track.buf : null;
-    const key = JSON.stringify([S.mixKey, tr ? [m.track, m.vol, m.duck, m.from] : 0]);
+    const fxs = sfxOut(S.edit, S.dur); // version 23: the sound effects on top (sfx.js, as the render)
+    const key = JSON.stringify([S.mixKey, tr ? [m.track, m.vol, m.duck, m.from] : 0, fxs, [...S.sfxFiles.keys()]]);
     if (key === S.outKey) return;
     S.outKey = key;
     let out = S.mix;
     if (tr && (!out || out.sampleRate === tr.sampleRate))
       out = addMusic(out, tr, m, duckRanges(S.buffer, voiceStart(), S.edit), outLength(S.edit, S.dur));
+    if (fxs.length) {
+      const sr = out?.sampleRate || S.buffer?.sampleRate || ctx.getAudio()?.sampleRate || 48000;
+      out = addSfx(out, fxs, new Map([...S.sfxFiles].map(([id, f]) => ["media:" + id, f.buf])), outLength(S.edit, S.dur), sr);
+    }
     S.outMix = out;
     if (S.playing) { pause(); play(); }
   }
@@ -192,6 +202,22 @@ export function createEditor(ctx) {
       if (S.sel === "music") sheet();
     })());
   }
+  // The user's sound files used in edit.sfx (version 23), decoded at the mix's rate; each joins the sound when it is here.
+  function loadSfxFiles() {
+    if (!S) return;
+    const s0 = S;
+    for (const id of sfxMediaIds(S.edit)) {
+      if (S.sfxFiles.has(id)) continue;
+      S.sfxFiles.set(id, { blob: null, buf: null, ms: 0, loading: true });
+      (async () => {
+        const rec = await ctx.media.get(id).catch(() => null);
+        const buf = rec?.blob ? await audioOf(rec.blob, S?.buffer?.sampleRate || ctx.getAudio()?.sampleRate || 48000) : null;
+        if (S !== s0) return;
+        S.sfxFiles.set(id, { blob: buf ? rec.blob : null, buf, ms: buf ? Math.round(buf.duration * 1000) : 0 });
+        S.outKey = null; recut(); draw();
+      })();
+    }
+  }
   let mixTimer = null;
   const remixSoon = () => { clearTimeout(mixTimer); mixTimer = setTimeout(remix, 150); };
   let voiceTimer = null;
@@ -209,6 +235,7 @@ export function createEditor(ctx) {
     showSaved("dirty");
     remixSoon();
     loadTrack();
+    loadSfxFiles();
     draw();
   }
   // -> Promise: true saved, false failed, undefined nothing to save.
@@ -330,7 +357,9 @@ export function createEditor(ctx) {
   function draw() {
     if (!S) return;
     const { k, dur, edit } = S, c = ui.content, od = outDur(), pend = pendingIds();
+    const hasSfx = !!edit.sfx?.length;
     ui.tl.classList.toggle("has-music", !!edit.music);
+    ui.tl.classList.toggle("has-sfx", hasSfx);
     c.replaceChildren();
     c.style.width = `${od * k}px`;
     // ruler (output time)
@@ -342,7 +371,10 @@ export function createEditor(ctx) {
       ruler.append(tick);
     }
     const rows = Object.keys(ROW).map((name) => {
-      const r = el("div", "ed-row"); r.style.top = `${RULER + ROW[name] * ROW_H}px`; c.append(r); return r;
+      const i = name === "music" && !hasSfx ? ROW.sfx : ROW[name]; // without sounds the music strip moves up
+      const r = el("div", "ed-row"); r.style.top = `${RULER + i * ROW_H}px`; c.append(r);
+      if ((name === "sfx" && !hasSfx) || (name === "music" && !edit.music)) r.hidden = true;
+      return r;
     });
     // a block from take time t to tEnd, placed on the output (a block inside a cut part shrinks to a stub at the cut)
     const item = (row, id, t, tEnd, label, bg, fg, minW = 18) => {
@@ -424,6 +456,18 @@ export function createEditor(ctx) {
     for (const pg of S.pages) item(ROW.subs, "sub:" + pg.i, pg.from, pg.show, pg.words.map((w) => w.w).join(" "), "#FFF6EE", "#16101C");
     // markers (version 13): a point with its note
     for (const m of edit.markers) item(ROW.markers, m.id, m.t, m.t, "📍 " + (String(m.note || "").split("\n")[0] || "…"), "#FFD23F", "#16101C", 64);
+    // the sound effects (version 23): a block as long as the sound
+    if (hasSfx) {
+      const mine = loadSounds();
+      // a block ends where the next sound starts, so sounds close together stay apart (each its start and name)
+      const list = [...edit.sfx].sort((p, q) => p.t - q.t);
+      list.forEach((x, i) => {
+        const f = String(x.snd).startsWith("media:") ? S.sfxFiles.get(x.snd.slice(6)) : null;
+        const ms = SOUNDS[x.snd]?.ms || f?.ms || 800, gone = !SOUNDS[x.snd] && (!f || (!f.loading && !f.buf));
+        const end = Math.min(x.t + ms, list[i + 1] && list[i + 1].t > x.t ? list[i + 1].t : Infinity);
+        item(ROW.sfx, x.id, x.t, end, (gone ? "⚠ " : "🔊 ") + soundName(x.snd, mine), "#6C85FF", "#FFFFFF", list[i + 1] ? 16 : 34);
+      });
+    }
     // the music (version 16): one block under the whole video
     if (edit.music) {
       const tr = S.track?.id === edit.music.track ? S.track : null;
@@ -712,7 +756,7 @@ export function createEditor(ctx) {
     if (String(id).startsWith("hold:")) return (e.holds || []).find((x) => x.id === id.slice(5)) || null;
     return e.camera.find((x) => x.id === id) || e.effects.find((x) => x.id === id) || e.bg.find((x) => x.id === id)
       || e.media.find((x) => x.id === id) || e.texts.find((x) => x.id === id) || e.cuts.find((x) => x.id === id)
-      || e.markers.find((x) => x.id === id) || e.drops.find((x) => x.id === id)
+      || e.markers.find((x) => x.id === id) || e.drops.find((x) => x.id === id) || (e.sfx || []).find((x) => x.id === id)
       || (String(id).startsWith("join:") ? e.joins.find((x) => x.id === id.slice(5)) : null) || null;
   }
   const FIXED_KINDS = ["cut", "page", "drop", "join", "take", "hold"];
@@ -722,6 +766,7 @@ export function createEditor(ctx) {
     : S.edit.effects.some((x) => x.id === id) ? "effects" : S.edit.media.some((x) => x.id === id) ? "media"
     : S.edit.texts.some((x) => x.id === id) ? "text" : S.edit.cuts.some((x) => x.id === id) ? "cut"
     : S.edit.markers.some((x) => x.id === id) ? "marker" : S.edit.drops.some((x) => x.id === id) ? "drop"
+    : S.edit.sfx?.some((x) => x.id === id) ? "sfx"
     : String(id).startsWith("join:") ? "join" : String(id).startsWith("take:") ? "take" : String(id).startsWith("hold:") ? "hold" : "bg");
   const onTop = (id) => !!id && (S.edit.media.some((x) => x.id === id) || S.edit.texts.some((x) => x.id === id));
   function select(id) {
@@ -730,7 +775,7 @@ export function createEditor(ctx) {
     if (m && !S.playing && (S.tv < shownAt(m) || S.tv > m.t + m.dur - 260)) seek(Math.min(shownAt(m), m.t + m.dur), true);
     if (id && S && !S.playing) { // a marker / a subtitle page / a cut: the playhead goes there
       const k = kindOf(id), it = find(id);
-      if (k === "marker") seek(it.t, true);
+      if (k === "marker" || k === "sfx") seek(it.t, true);
       else if (k === "page" && it && (S.tv < it.from || S.tv >= it.show)) seek(it.from + 1, true);
       else if (k === "cut") seek(it.to, true);
       else if (k === "drop") seek(it.on === false ? it.from : it.to, true);
@@ -759,7 +804,7 @@ export function createEditor(ctx) {
       S.edit.subs.words = S.edit.subs.words.filter((w) => !refs.has(w));
       if (!S.edit.subs.words.length) S.edit.subs = null;
     }
-    for (const list of [S.edit.camera, S.edit.effects, S.edit.bg, S.edit.media, S.edit.texts, S.edit.markers]) { const i = list.findIndex((x) => x.id === id); if (i >= 0) list.splice(i, 1); }
+    for (const list of [S.edit.camera, S.edit.effects, S.edit.bg, S.edit.media, S.edit.texts, S.edit.markers, S.edit.sfx || []]) { const i = list.findIndex((x) => x.id === id); if (i >= 0) list.splice(i, 1); }
     S.sel = null; changed(before); select(null);
   };
   ui.shHere.onclick = () => {
@@ -872,6 +917,8 @@ export function createEditor(ctx) {
     if (kind === "subs") { ui.shTitle.textContent = "💬 כתוביות"; subsPanel(body); return; }
     if (kind === "music") { ui.shTitle.textContent = "🎵 מוזיקה"; musicPanel(body); return; }
     if (kind === "library") { ui.shTitle.textContent = "📚 מדיה מהסטודיו"; libraryPanel(body); return; }
+    if (kind === "titles") { ui.shTitle.textContent = "⭐ כותרות מוכנות"; titlesPanel(body); return; }
+    if (kind === "sfx") { ui.shTitle.textContent = `🔊 סאונד · ${at}`; sfxPanel(it, body); return; }
     if (kind === "page") { ui.shTitle.textContent = `💬 כתוביות · ${at}`; pagePanel(it, body); return; }
     if (kind === "media" && it.approved === false) body.append(...pendingField(it.vid || it.img));
     if (kind === "bg" && it.approved === false) body.append(...pendingField(it.vid || it.img));
@@ -1789,8 +1836,129 @@ export function createEditor(ctx) {
       chips("שכבה", [["front", "לפני אלירן"], ["back", "מאחורי אלירן"]], it.layer === "back" ? "back" : "front", (v) => { it.layer = v; }),
       motionFields(it, true),
       el("p", "ed-tip", "אפשר גם לגרור את הטקסט על המסך, ולצבוט בשתי אצבעות כדי לשנות את הגודל."),
+      buttons("", [["⭐ שמור ככותרת מוכנה", () => saveTitleFrom(it)]]),
     );
     return out;
+  }
+
+  // ---- title presets and sound effects (version 23, titles.js, sfx.js) -------------------------------------------
+  // "🔊 סאונד": a sound at the playhead; its panel picks the sound (each tap plays it), the volume, or a file of the user's.
+  let preview = null;
+  function hear(snd, vol = SFX_VOL) {
+    const ac = ctx.getAudio();
+    if (!ac) return;
+    ac.resume?.();
+    const buf = SOUNDS[snd] ? synth(snd, ac.sampleRate) : S?.sfxFiles.get(String(snd).slice(6))?.buf;
+    if (!buf) return;
+    try { preview?.stop(); } catch { /* done */ }
+    const src = ac.createBufferSource(), g = ac.createGain();
+    g.gain.value = vol;
+    src.buffer = buf; src.connect(g); g.connect(ac.destination); src.start();
+    preview = src;
+  }
+  ui.addSfx.onclick = () => {
+    if (!S || S.rendering) return;
+    pause();
+    const before = snap(), x = { id: newId(), t: Math.round(Math.min(S.tv, Math.max(0, S.dur - 100))), snd: "whoosh", vol: SFX_VOL };
+    (S.edit.sfx ??= []).push(x); changed(before); select(x.id);
+    hear(x.snd, x.vol);
+  };
+  function setSnd(it, snd) { const before = snap(); it.snd = snd; changed(before); sheet(); hear(snd, it.vol ?? SFX_VOL); }
+  function sfxPanel(it, body) {
+    const mine = loadSounds();
+    body.append(
+      buttons("סאונד", Object.entries(SOUNDS).map(([k, v]) => [v.name, () => setSnd(it, k), "", it.snd === k])),
+      buttons("שלי", [...mine.map((x) => ["🎵 " + x.name, () => setSnd(it, x.id), "", it.snd === x.id]), ["📂 סאונד מהטלפון", () => { pause(); pickSound(it); }]]),
+    );
+    const f = String(it.snd).startsWith("media:") ? S.sfxFiles.get(it.snd.slice(6)) : null;
+    if (f && !f.loading && !f.buf) body.append(el("p", "ed-warn", "⚠ קובץ הסאונד לא נמצא בטלפון הזה, והסרטון ייצא בלעדיו."));
+    body.append(
+      buttons("", [["▶ השמע", () => hear(it.snd, it.vol ?? SFX_VOL)]]),
+      slider("עוצמה", 0, 150, 5, Math.round((it.vol ?? SFX_VOL) * 100), (v) => { it.vol = v / 100; }, ["🔇", "🔊"], (v) => `${v}%`),
+    );
+    if (mine.some((x) => x.id === it.snd)) body.append(buttons("", [["✕ להוציא מהרשימה שלי", () => {
+      if (!confirm(`להוציא את "${soundName(it.snd, mine)}" מהרשימה? בסרטונים שכבר יש בהם הוא נשאר.`)) return;
+      saveSounds(mine.filter((x) => x.id !== it.snd)); sheet();
+    }]]));
+    body.append(el("p", "ed-tip", "גוררים את הבלוק בפס \"סאונד\" כדי להזיז אותו. ⇥ לסמן = לשים אותו בנקודת הסמן."));
+  }
+  // A sound file of the user's: kept in the media store and in the list "שלי" of this device.
+  function pickSound(it) {
+    const inp = ui.pickAudio;
+    inp.value = "";
+    inp.onchange = async () => {
+      inp.onchange = null;
+      const f = inp.files?.[0], s0 = S;
+      if (!f || !S) return;
+      const buf = await audioOf(f, S.buffer?.sampleRate || ctx.getAudio()?.sampleRate || 48000);
+      if (S !== s0) return;
+      if (!buf) { flash("לא הצלחתי לפתוח את הקובץ. לבחור MP3, M4A או WAV.", true); return; }
+      if (buf.duration > 20) { flash("הקובץ ארוך מ-20 שניות. לסאונד קצר; למוזיקה יש 🎵 מוזיקה.", true); return; }
+      const id = newId(), name = f.name.replace(/\.[^.]+$/, "").slice(0, 30) || "סאונד";
+      try { await ctx.media.put({ id, blob: f, name, type: f.type, kind: "audio", at: Date.now() }); }
+      catch (e) { console.error(e); flash("לא הצלחתי לשמור את הקובץ (אין מקום בטלפון?).", true); return; }
+      if (S !== s0) return;
+      saveSounds([...loadSounds(), { id: "media:" + id, name, ms: Math.round(buf.duration * 1000) }]);
+      S.sfxFiles.set(id, { blob: f, buf, ms: Math.round(buf.duration * 1000) });
+      setSnd(it, "media:" + id);
+    };
+    inp.click();
+  }
+
+  // "⭐ כותרות": the presets (titles.js); a tap puts one at the playhead and opens its text with the words selected.
+  ui.addTitle.onclick = () => { if (!S || S.rendering) return; pause(); select("titles"); ctx.refreshTitles?.(); };
+  function addTitle(p) {
+    if (!S || S.rendering) return;
+    pause();
+    const t = Math.round(Math.min(S.tv, Math.max(0, S.dur - 500))), before = snap();
+    const id = applyTitle(S.edit, p, t, Math.max(500, S.dur - t), videoCat(S.edit) || DEFAULT_CAT);
+    const missing = p.sfx.filter((x) => x.snd.startsWith("media:") && !loadSounds().some((y) => y.id === x.snd)).length;
+    changed(before); select(id);
+    if (missing) flash("סאונד אחד או יותר של הכותרת לא נמצא בטלפון הזה.", true);
+    const ta = ui.shBody.querySelector("textarea");
+    if (ta) { ta.focus(); ta.select(); }
+  }
+  function titlesPanel(body) {
+    const store = loadTitles(), list = shownTitles(store), mine = loadSounds();
+    body.append(el("p", "ed-tip", "טקסט, אפקטים וסאונד בלחיצה אחת, בנקודת הסמן. אחר כך משנים הכל כמו בכל טקסט, ושומרים מהטקסט עצמו: \"⭐ שמור ככותרת מוכנה\"."));
+    const grid = el("div", "ed-titles");
+    for (const p of list) {
+      const b = el("button", "ed-tpl"), name = el("b", "", `${p.icon || "⭐"} ${p.name}`), f = FONTS[p.text.font];
+      if (f) { name.style.fontFamily = `"${f.family}", system-ui`; name.style.fontWeight = f.weight; }
+      b.append(name, el("small", "", describe(p, TEXT_ANIMS, (x) => soundName(x, mine))));
+      b.onclick = () => addTitle(p);
+      grid.append(b);
+    }
+    if (!list.length) grid.append(el("p", "ed-tip", "אין כותרות מוכנות."));
+    body.append(grid);
+    const d = el("details", "ed-more");
+    d.open = !!S.titlesOpen;
+    d.ontoggle = () => { S.titlesOpen = d.open; };
+    d.append(el("summary", "", "✎ ניהול"));
+    for (const p of list) d.append(buttons(`${p.icon || "⭐"} ${p.name}${p.changed ? " · שונתה" : ""}`, [["🗑 מחק", () => {
+      if (!confirm(`למחוק את הכותרת המוכנה "${p.name}"?`)) return;
+      const st = loadTitles(); dropTitle(st, p.name); storeTitles(st); sheet();
+    }, "danger"]]));
+    if (hiddenBuiltins(store)) d.append(buttons("", [["↺ להחזיר את הכותרות המקוריות", () => {
+      const st = loadTitles(); restoreBuiltins(st); storeTitles(st); sheet();
+    }]]));
+    body.append(d);
+  }
+  function storeTitles(st) {
+    if (!saveTitles(st)) { flash("לא הצלחתי לשמור את הכותרות בדפדפן.", true); return false; }
+    ctx.titlesChanged?.(); // to the studio repo, so the PC and the phone share them
+    return true;
+  }
+  function saveTitleFrom(it) {
+    const store = loadTitles(), shown = shownTitles(store);
+    const n = prompt("שם לכותרת המוכנה:", String(it.text || "").split("\n")[0].trim().slice(0, 30) || "כותרת")?.trim().slice(0, 30);
+    if (!n) return;
+    const old = shown.find((p) => p.name === n);
+    if (old && !confirm(`יש כבר כותרת בשם "${n}". להחליף אותה?`)) return;
+    const p = captureTitle(S.edit, it, n, old?.icon || "⭐");
+    if (!p) { flash("לא הצלחתי לשמור את הכותרת.", true); return; }
+    putTitle(store, p);
+    if (storeTitles(store)) flash(`⭐ "${n}" נשמרה${p.fx.length ? `, עם ${p.fx.length} אפקטים` : ""}${p.sfx.length ? ` ו-${p.sfx.length} סאונדים` : ""}. מוצאים אותה ב-⭐ כותרות.`);
   }
 
   // The preview: background, images behind, Eliran, images in front (layers.js), drawn after every stage render.
@@ -1955,6 +2123,7 @@ export function createEditor(ctx) {
       const res = await renderTake({
         stage, pose: S.pose, edit: S.edit, take: S.data, voice: ctx.voiceSettings, bitmaps: S.bmp, videos: S.videos,
         music: S.edit.music && S.track?.id === S.edit.music.track ? S.track.blob : null,
+        sfxFiles: new Map([...S.sfxFiles].filter(([, f]) => f.blob).map(([id, f]) => [id, f.blob])),
         opts: { ...opts, signal: job, onProgress: ({ frame, frames, fps }) => {
           ui.rFill.style.width = `${(100 * frame / frames).toFixed(1)}%`;
           const left = (frames - frame) / Math.max(0.1, fps) * 1000;
@@ -2051,6 +2220,8 @@ export function createEditor(ctx) {
   // the take that starts at take time t (within 1 ms: the edit keeps whole ms)
   const selectTake = (t) => { const sec = S && Q().byTake.find((x) => Math.abs(x.from - t) <= 1); if (sec) select("take:" + sec.from); };
   const jumpTo = (o) => { if (S) { pause(); seekOut(o, true); place(); } }; // the playhead to output time o (tests)
-  const api = { cmd, open, close, tick, drawn, selectTake, jumpTo, bodyChanged, voiceChanged, flushSave, get active() { return !!S; }, get rendering() { return !!S?.rendering; }, get state() { return S; } };
+  // the title presets changed on another device (studio sync): the open panel shows them
+  const titlesSynced = () => { if (S?.sel === "titles") sheet(); };
+  const api = { cmd, open, close, tick, drawn, selectTake, jumpTo, bodyChanged, voiceChanged, flushSave, titlesSynced, get active() { return !!S; }, get rendering() { return !!S?.rendering; }, get state() { return S; } };
   return api;
 }

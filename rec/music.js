@@ -2,8 +2,8 @@
 // {track, vol, duck, from} = one track under the whole video, lowered while Eliran speaks. It is added on the OUTPUT
 // clock, after the cuts, so it plays on without a jump where the take is cut. The editor's playback and the render use
 // the same addMusic(), so they sound the same. (On the PC the same idea was only `render_video.py music`.)
-import { seqOf } from "./seq.js?v=26";
-import { voiceRanges } from "./cuts.js?v=26";
+import { seqOf } from "./seq.js?v=27";
+import { voiceRanges } from "./cuts.js?v=27";
 
 export const MUSIC_VOL = 0.2, MUSIC_DUCK = 0.65; // a new music strip: the track at 20%, 65% lower while he talks
 export const DUCKS = [[0, "בלי"], [0.4, "עדינה"], [0.65, "רגילה"], [0.85, "חזקה"]];

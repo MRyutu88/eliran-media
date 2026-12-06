@@ -9,8 +9,8 @@
 // - swap: an exit before the join and an entry from the other side after it (virtual effects, edit.js effectsAt extra).
 // - cut: a plain cut (the springs reset), as before version 19.
 // Nothing is stored here: joinsOf(edit) is computed from the edit (cached until the cuts/drops/joins/holds/order change).
-import { seqOf } from "./seq.js?v=26";
-import { newId } from "./edit.js?v=26";
+import { seqOf } from "./seq.js?v=27";
+import { newId } from "./edit.js?v=27";
 
 export const JOIN_STYLES = { smooth: "חלק", angle: "זווית", swap: "יציאה וכניסה", cut: "חיתוך" };
 export const SWAP_DIRS = { lr: "יוצא שמאלה, נכנס מימין", rl: "יוצא ימינה, נכנס משמאל" };

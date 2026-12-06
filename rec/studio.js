@@ -31,13 +31,16 @@
 //   - the motion presets (version 22): presets.json in the repo = body.js sharedPresets(); every sync merges it with this
 //     browser's (mergePresets: per name the newest change or deletion wins) and pushes the result when it differs.
 //     A change here pushes 1.5 s later (presetsChanged); opening "🕺 תנועה" re-reads at most every 20 s (refreshPresets).
+//   - the title presets (version 23): titles.json = titles.js sharedTitles(), the same way (mergeTitles); opening
+//     "⭐ כותרות" in the editor re-reads.
 // Git Data API only (blobs, trees, commits, refs): GitHub refuses blobs over ~40 MB, so a file over PART is stored as
 // <path>.000, .001, ... and joined when read (scripts/studio_sync.py does the same). The token (fine-grained, Contents
 // read/write on eliran-studio only) is kept in this browser's localStorage and goes only to api.github.com.
-import { readTake, EXT } from "./take.js?v=26";
-import { libClips } from "./edit.js?v=26";
-import { desk } from "./desk.js?v=26";
-import { mergePresets, sharedPresets, samePresets, checkPresets } from "./body.js?v=26";
+import { readTake, EXT } from "./take.js?v=27";
+import { libClips } from "./edit.js?v=27";
+import { desk } from "./desk.js?v=27";
+import { mergePresets, sharedPresets, samePresets, checkPresets } from "./body.js?v=27";
+import { mergeTitles, sharedTitles, sameTitles, checkTitles } from "./titles.js?v=27";
 
 const CFG_KEY = "eliran-studio", STATE_KEY = "eliran-studio-state";
 const REPO = "MRyutu88/eliran-studio", API = "https://api.github.com", PART = 32 * 2 ** 20;
@@ -174,7 +177,7 @@ export function createStudio(ctx) {
     sync: document.getElementById("st-sync"), close: document.getElementById("st-close"), btn: document.getElementById("studio-btn") };
   let cfg = loadCfg(), api = cfg.token ? makeApi(cfg) : null, state = loadState();
   const emptyRemote = () => ({ head: null, tree: null, requests: [], media: {}, projects: [], received: new Set(), transcripts: new Map(),
-    edits: new Map(), clouds: new Set(), wants: new Set(), config: {}, music: [], presets: null, at: 0 });
+    edits: new Map(), clouds: new Set(), wants: new Set(), config: {}, music: [], presets: null, titles: null, at: 0 });
   let remote = emptyRemote();
   let clips = new Map(); // lib -> local clip record (without the blob)
   let sending = null, busy = false, inflight = null, timer = null, lastErr = "", progress = null, viewing = null, viewUrl = null;
@@ -207,7 +210,7 @@ export function createStudio(ctx) {
         const tree = await api.tree(head);
         const requests = [], media = {}, projects = [], received = new Set(), transcripts = new Map();
         const edits = new Map(), clouds = new Set(), wants = new Set(), mine = new Set(Object.values(state.sent).map((s) => s.req));
-        let config = {}, music = [], presets = null;
+        let config = {}, music = [], presets = null, titles = null;
         for (const [p, e] of Object.entries(tree)) {
           let m;
           if (/^requests\/[\w.-]+\.json$/.test(p)) requests.push(await readJson(e.sha));
@@ -220,14 +223,16 @@ export function createStudio(ctx) {
           else if ((m = /^inbox\/([\w.-]+)\/want\.json$/.exec(p))) wants.add(m[1]);
           else if (p === "config.json") config = (await readJson(e.sha)) || {};
           else if (p === "presets.json") presets = e.sha;
+          else if (p === "titles.json") titles = e.sha;
           else if (p === "music/library.json") music = ((await readJson(e.sha))?.tracks || []).filter((x) => x?.id && x?.file);
         }
         requests.sort((a, b) => (b.at || 0) - (a.at || 0));
         projects.sort((a, b) => (b.updated || 0) - (a.updated || 0));
-        remote = { head: head.commit, tree, requests, media, projects, received, transcripts, edits, clouds, wants, config, music, presets, at: Date.now() };
+        remote = { head: head.commit, tree, requests, media, projects, received, transcripts, edits, clouds, wants, config, music, presets, titles, at: Date.now() };
       } else remote.at = Date.now();
       lastErr = "";
       await syncPresets();
+      await syncTitles();
       await loadClips();
       // the transcripts of this phone's sent takes go onto the takes (once; a newer one replaces it)
       for (const [takeId, s] of Object.entries(state.sent)) {
@@ -257,6 +262,16 @@ export function createStudio(ctx) {
     const out = sharedPresets(merged);
     if (theirs ? JSON.stringify(sharedPresets(checkPresets(theirs))) === JSON.stringify(out) : !out.list.length && !out.deleted.length) return;
     await putJson("presets.json", out, `presets from ${desk() ? "the PC" : "the phone"} (${out.list.length})`);
+  }
+  // the title presets (version 23, titles.js): the same, as titles.json
+  async function syncTitles() {
+    if (!ctx.titles) return;
+    const theirs = remote.titles ? await readJson(remote.titles) : null;
+    const mine = ctx.titles.get(), merged = mergeTitles(mine, theirs);
+    if (!sameTitles(merged, mine)) ctx.titles.set(merged);
+    const out = sharedTitles(merged);
+    if (theirs ? JSON.stringify(sharedTitles(checkTitles(theirs))) === JSON.stringify(out) : !out.list.length && !out.deleted.length) return;
+    await putJson("titles.json", out, `title presets from ${desk() ? "the PC" : "the phone"} (${out.list.length})`);
   }
   let presetTimer = null;
   function presetsChanged() {

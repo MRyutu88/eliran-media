@@ -107,12 +107,17 @@
 //              leaves, "sparkle" | "confetti" | "puff" | "stars".
 //     bg changes and the start (bg0amb, bg0ambAmt): amb = the live background "bokeh" | "sparkle" | "grain" | "paper" |
 //              "dots" | "checks", ambAmt 0.5 | 1 | 1.5.
+//     Since page version 23 (optional field; title presets and sound effects, sfx.js, titles.js):
+//     sfx:     [{id, t, snd, vol}]  a sound from take time t (on the output clock like the scene; not heard inside a cut
+//              part): snd = a built-in sound (sfx.js SOUNDS: "whoosh", "boom", "pop", "ding", "sparkle", "riser",
+//              "alarm", "scratch", "glitch", "drumroll", "bleeps", "slide", "sad", "typing") or "media:<id>" = a sound
+//              file of the user's; vol 0..1.5 (default 0.8). Mixed over the voice, the clips and the music.
 // A new optional field = same version; a changed meaning = a new version (readers refuse newer versions).
-import { BG } from "./avatar.js?v=26";
-import { joinsOf } from "./joins.js?v=26";
-import { eliranAt } from "./layers.js?v=26";
-import { DEFAULT_CAT, gradColor } from "./look.js?v=26";
-import { seqOf, outView, normCuts, allCuts } from "./seq.js?v=26";
+import { BG } from "./avatar.js?v=27";
+import { joinsOf } from "./joins.js?v=27";
+import { eliranAt } from "./layers.js?v=27";
+import { DEFAULT_CAT, gradColor } from "./look.js?v=27";
+import { seqOf, outView, normCuts, allCuts } from "./seq.js?v=27";
 
 export const EDIT_VERSION = 2;
 export const SUB_STYLE = { font: "secular", color: "#FFFDF6", hot: "#FFD23F", size: 0.075, y: 0.52, words: 4 };
@@ -195,11 +200,12 @@ export function checkEdit(e) {
   e.drops ??= [];
   e.joins ??= [];
   e.holds ??= [];
+  e.sfx ??= [];
   e.version = EDIT_VERSION; // a version 1 edit has no cuts, so it means the same as version 2
   return e;
 }
 export const isEmpty = (e) => !e.camera.length && !e.effects.length && !e.bg.length && !e.media?.length && !e.texts?.length && !e.bg0img && !e.bg0vid
-  && !e.cuts?.length && !e.markers?.length && !e.subs?.words?.length && !e.music;
+  && !e.cuts?.length && !e.markers?.length && !e.subs?.words?.length && !e.music && !e.sfx?.length;
 
 // Problems in an edit that someone other than the editor wrote (Claude, scripts/studio.py): a list of short English
 // messages, empty = fine. Checks the shape of the version 2 fields and the clips' approval flags, not every v1 detail.
@@ -235,6 +241,11 @@ export function validateEdit(e) {
     if (m.img !== undefined) bad.push(`media[${i}] has both img and vid`);
     if (!num(m.dur) || m.dur <= 0) bad.push(`media[${i}].dur missing`);
     if (m.vto !== undefined && !(num(m.vto) && m.vto > (m.vfrom || 0))) bad.push(`media[${i}].vto must be after vfrom`);
+  });
+  list("sfx").forEach((x, i) => {
+    if (!num(x?.t) || x.t < 0) bad.push(`sfx[${i}].t missing`);
+    if (typeof x?.snd !== "string" || !x.snd) bad.push(`sfx[${i}].snd missing`);
+    if (x?.vol !== undefined && !(num(x.vol) && x.vol >= 0 && x.vol <= 1.5)) bad.push(`sfx[${i}].vol must be 0..1.5`);
   });
   list("holds").forEach((h, i) => {
     if (!num(h?.t) || h.t < 0 || !num(h?.dur) || h.dur <= 0 || h.dur > 10000) bad.push(`holds[${i}] needs t >= 0 and 0 < dur <= 10000`);

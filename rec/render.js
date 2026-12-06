@@ -14,15 +14,16 @@
 // Since version 21 (seq.js): frame f = output time f/fps, which can be a hold (Eliran's held pose, take.js) or a
 // take played in another order; the scene, the clips and the sound are on the output clock, the subtitles on the take's.
 import { Muxer, StreamTarget } from "mp4-muxer";
-import { sceneOut, applyScene, outToTake, outLength, withoutPending } from "./edit.js?v=26";
-import { seqOf, outView } from "./seq.js?v=26";
-import { joinsOf } from "./joins.js?v=26";
-import { subPages } from "./subs.js?v=26";
-import { processVoice } from "./voice.js?v=26";
-import { composite, mixAudio, videoNeeds, sourceFor, releaseIdle } from "./layers.js?v=26";
-import { addMusic, duckRanges } from "./music.js?v=26";
-import { audioOf } from "./video.js?v=26";
-import { loadFonts } from "./text.js?v=26";
+import { sceneOut, applyScene, outToTake, outLength, withoutPending } from "./edit.js?v=27";
+import { seqOf, outView } from "./seq.js?v=27";
+import { joinsOf } from "./joins.js?v=27";
+import { subPages } from "./subs.js?v=27";
+import { processVoice } from "./voice.js?v=27";
+import { composite, mixAudio, videoNeeds, sourceFor, releaseIdle } from "./layers.js?v=27";
+import { addMusic, duckRanges } from "./music.js?v=27";
+import { addSfx, sfxOut } from "./sfx.js?v=27";
+import { audioOf } from "./video.js?v=27";
+import { loadFonts } from "./text.js?v=27";
 
 const PHYS_DT = 1 / 60, SETTLE = 90; // physics step; steps at the start pose before frame 0 so the hat is at rest
 const CUT_SETTLE = 30; // at a cut (version 13) the hat starts again from rest and settles at the new pose
@@ -60,9 +61,10 @@ export async function support() {
 // voice = voice.js settings (the sound is processed at render time from the raw mic in the performance file)
 // bitmaps = the edit's decoded images (layers.js, Map id -> ImageBitmap); videos = Map id -> VideoSource (video.js)
 // music = the Blob of edit.music's track (null = no music, or the file is missing)
+// sfxFiles = Map media id -> Blob of the user's sound files in edit.sfx (version 23; the built-in sounds are made here)
 // opts: {size: "720"|"1080", fps: 30|60, ss: 1|2, onProgress({frame, frames, fps}), signal: {cancel}}
 // -> {blob (video/mp4), ms, frames, fps, w, h, codec, audio}
-export async function renderTake({ stage, pose, edit: draft, take, opts, voice, bitmaps, videos, music = null }) {
+export async function renderTake({ stage, pose, edit: draft, take, opts, voice, bitmaps, videos, music = null, sfxFiles = null }) {
   const [w, h] = SIZES[opts.size] || SIZES["720"], fps = opts.fps || 30, ss = opts.ss || 1;
   const edit = withoutPending(draft); // pending clips (approved: false) never go into the video
   const takeMs = take.header.durationMs;
@@ -91,6 +93,13 @@ export async function renderTake({ stage, pose, edit: draft, take, opts, voice, 
     let buf = mixAudio({ voice: vbuf, voiceStart: take.header.audio?.startMs ?? 0, edit: view, sounds, lengthMs: durationMs, sampleRate: sr, kept: S.kept });
     const track = edit.music && music ? await audioOf(music, sr) : null;
     if (track) buf = addMusic(buf, track, edit.music, duckRanges(vbuf, take.header.audio?.startMs ?? 0, edit), durationMs);
+    // version 23: the sound effects on top (sfx.js, the same mix the editor plays)
+    const fxs = sfxOut(edit, takeMs);
+    if (fxs.length) {
+      const bufs = new Map();
+      for (const [id, b] of sfxFiles || []) { const a = b && await audioOf(b, buf?.sampleRate || sr); if (a) bufs.set("media:" + id, a); }
+      buf = addSfx(buf, fxs, bufs, durationMs, sr);
+    }
     const acfg = buf && await pickAudioConfig(buf.sampleRate, buf.numberOfChannels);
     if (acfg) audio = { buf, ...acfg };
   } catch (e) { console.warn("render audio", e); }

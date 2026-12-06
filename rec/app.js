@@ -3,24 +3,26 @@
 // (play, share, save, delete) -> "נגן מחדש" drives Eliran from the file, and can record that to a new video ->
 // "ערוך" opens the timeline editor on the take (editor.js), which renders the edit offline to an MP4 (render.js).
 // Text in Hebrew; values from files are set with textContent.
-import { createStage } from "./avatar.js?v=26";
-import { createTracker } from "./tracking.js?v=26";
-import { FaceRig } from "./mapping.js?v=26";
-import { startRecording, pickType, frameDrawn } from "./recorder.js?v=26";
-import { TakeWriter, readTake, createReplay, appendTake, EXT } from "./take.js?v=26";
-import { checkEdit, newEdit, seedEdit, redoEdit } from "./edit.js?v=26";
-import { createEditor } from "./editor.js?v=26";
-import { mediaIds } from "./layers.js?v=26";
-import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, buryPreset, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=26";
-import { createStudio } from "./studio.js?v=26";
-import { createTicket } from "./ticket.js?v=26";
-import { desk, initDesk } from "./desk.js?v=26";
-import { createPC } from "./pc.js?v=26";
-import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=26";
+import { createStage } from "./avatar.js?v=27";
+import { createTracker } from "./tracking.js?v=27";
+import { FaceRig } from "./mapping.js?v=27";
+import { startRecording, pickType, frameDrawn } from "./recorder.js?v=27";
+import { TakeWriter, readTake, createReplay, appendTake, EXT } from "./take.js?v=27";
+import { checkEdit, newEdit, seedEdit, redoEdit } from "./edit.js?v=27";
+import { createEditor } from "./editor.js?v=27";
+import { mediaIds } from "./layers.js?v=27";
+import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, buryPreset, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=27";
+import { createStudio } from "./studio.js?v=27";
+import { createTicket } from "./ticket.js?v=27";
+import { desk, initDesk } from "./desk.js?v=27";
+import { createPC } from "./pc.js?v=27";
+import { loadSounds } from "./sfx.js?v=27";
+import { loadTitles, saveTitles } from "./titles.js?v=27";
+import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=27";
 
 // Must match <meta name="rec-version"> in index.html. A different value = the phone mixed cached files from two
 // versions: reload once with a fresh URL (index.html then comes fresh and asks for matching files).
-const REC_VERSION = "26";
+const REC_VERSION = "27";
 if (document.querySelector('meta[name="rec-version"]')?.content !== REC_VERSION) {
   const key = "rec-reload-" + REC_VERSION;
   if (!sessionStorage.getItem(key)) {
@@ -93,6 +95,9 @@ async function gcMedia() {
   try {
     const used = new Set();
     for (const t of await allTakes()) for (const id of mediaIds(t.edit)) used.add(id);
+    // version 23: the user's sounds ("שלי" in the sound panel) and the sounds of their title presets stay too
+    for (const x of loadSounds()) used.add(x.id.slice(6));
+    for (const p of loadTitles().list) for (const x of p.sfx) if (x.snd.startsWith("media:")) used.add(x.snd.slice(6));
     const keys = (await idb("readonly", (s) => s.getAllKeys())) || [];
     const drop = keys.filter((k) => typeof k === "string" && k.startsWith("media:") && !used.has(k.slice(6)));
     if (drop.length) await idb("readwrite", (s) => { for (const k of drop) s.delete(k); });
@@ -827,6 +832,8 @@ const editor = createEditor({
   tracks: { list: () => studio.musicList(), get: (id) => studio.musicTrack(id) },
   pc,
   rerecord: (rec, info) => startRedo(rec, info), // version 21: "🎙 הקלט מחדש" on a take in the editor
+  // version 23: the title presets go through the studio repo like the motion presets (studio.js syncTitles)
+  titlesChanged: () => studioNow()?.presetsChanged(), refreshTitles: () => studioNow()?.refreshPresets(),
   onClose: (saved) => {
     if (redoing) return; // the recording screen takes over (startRedo)
     gcMedia();
@@ -1130,7 +1137,8 @@ ui.setReset.onclick = () => {
 // ---- the studio ("🎬 סטודיו", studio.js): send takes, ask the PC for clips, get clips and projects back ----------------
 const studio = createStudio({ idb, allTakes, putTake, putMedia, getMedia, openEditor: (t) => openEditor(t), openSettings, download, say, setTranscript, pc, importTake,
   // version 22: the motion presets go through the studio repo (studio.js syncPresets, body.js mergePresets)
-  presets: { get: () => presets, set: (p) => { presets = p; savePresets(presets); paintPresets(); } } });
+  presets: { get: () => presets, set: (p) => { presets = p; savePresets(presets); paintPresets(); } },
+  titles: { get: loadTitles, set: (p) => { saveTitles(p); editor.titlesSynced(); } } });
 initDesk({ editor, importTakes, addClips: (files) => studio.addClips(files), say,
   live: { active: () => !!liveRec, toggle: () => (liveRec?.paused ? (countdown ? finishCount() : resumeRec()) : pauseRec()), retake: retakeRec, stop: () => ui.record.click() } });
 
