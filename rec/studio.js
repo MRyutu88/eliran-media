@@ -34,10 +34,10 @@
 // Git Data API only (blobs, trees, commits, refs): GitHub refuses blobs over ~40 MB, so a file over PART is stored as
 // <path>.000, .001, ... and joined when read (scripts/studio_sync.py does the same). The token (fine-grained, Contents
 // read/write on eliran-studio only) is kept in this browser's localStorage and goes only to api.github.com.
-import { readTake, EXT } from "./take.js?v=22";
-import { libClips } from "./edit.js?v=22";
-import { desk } from "./desk.js?v=22";
-import { mergePresets, sharedPresets, samePresets, checkPresets } from "./body.js?v=22";
+import { readTake, EXT } from "./take.js?v=23";
+import { libClips } from "./edit.js?v=23";
+import { desk } from "./desk.js?v=23";
+import { mergePresets, sharedPresets, samePresets, checkPresets } from "./body.js?v=23";
 
 const CFG_KEY = "eliran-studio", STATE_KEY = "eliran-studio-state";
 const REPO = "MRyutu88/eliran-studio", API = "https://api.github.com", PART = 32 * 2 ** 20;
@@ -447,7 +447,8 @@ export function createStudio(ctx) {
     const st = remote.edits.get(s.req) || null;
     const want = s.want === "edit" || remote.wants.has(s.req);
     const asked = s.asked || s.at;
-    const stale = st && (st.updated || 0) < asked - 5000 && st.status !== "prep" && st.status !== "working"; // asked again after it
+    const slack = st?.status === "failed" ? 0 : 5000; // a new ask always replaces a failure (rec 23: "☁ ערוך בענן" right after it)
+    const stale = st && (st.updated || 0) < asked - slack && st.status !== "prep" && st.status !== "working"; // asked again after it
     const cur = stale ? null : st;
     const project = cur?.status === "done" ? remote.projects.find((p) => p.id === cur.project) || remote.projects.find((p) => p.inbox === s.req) : null;
     return { want, st: cur, project, cloud: remote.clouds.has(s.req) || !!s.cloud,
@@ -901,7 +902,8 @@ export function createStudio(ctx) {
     c.append(ul);
   }
 
-  // the edit of one sent take (version 14): ask, wait, the result, a failure, the cloud when the PC is off
+  // the edit of one sent take (version 14): ask, wait, the result, a failure, the cloud when the PC is off or failed
+  // (version 23: also after a failure on the PC, and status "cloud" = the PC handed it to the cloud itself)
   function paintEdit(li, s, got) {
     const e = editState(s), row = mk("div", "chips"), where = (st) => (st.by === "cloud" ? "בענן" : "במחשב");
     const box = mk("div", "st-edit");
@@ -915,6 +917,9 @@ export function createStudio(ctx) {
       box.append(mk("span", "badge done", "✨ ערוך"));
       if (e.st.note) box.append(mk("p", "st-sum", e.st.note));
       if (e.project) { const b = button("✂ פתח בעורך", null, "st-main"); b.onclick = run(b, () => openProject(e.project)); row.append(b); }
+    } else if (e.st?.status === "cloud") { // the PC could not run Claude and handed it to the cloud itself
+      box.append(mk("span", "badge st-new", "☁ נשלח לענן, מחכה ל-Claude"));
+      if (e.st.note) box.append(mk("p", "st-sum", e.st.note));
     } else if (e.st?.status === "failed") {
       box.append(mk("span", "badge st-failed", "✗ העריכה נכשלה"), mk("p", "st-sum", e.st.error || ""));
       const b = button("✨ נסה שוב", null);
@@ -923,9 +928,10 @@ export function createStudio(ctx) {
     } else {
       box.append(mk("span", "badge st-new", e.cloud ? "☁ נשלח לענן, מחכה ל-Claude" : got ? "⏳ ממתין לעריכה" : "✨ ממתין למחשב"));
     }
-    // the PC did not take it (off?): the cloud, while nothing is working on it
-    if (e.want && !got && !(e.st && (e.st.status === "prep" || e.st.status === "working" || e.st.status === "done")) && !(e.cloud && !e.st)) {
-      box.append(mk("p", "st-hint", "המחשב כבוי? אפשר לערוך בענן, בלי הורדות מ-YouTube (קליפים מאפליקציית אלירן כן עוברים)."));
+    // the PC did not take it (off?) or failed: the cloud, while nothing is working on it
+    const failed = e.st?.status === "failed";
+    if (e.want && (!got || failed) && !(e.st && ["prep", "working", "done", "cloud"].includes(e.st.status)) && !(e.cloud && !e.st)) {
+      box.append(mk("p", "st-hint", (failed ? "או לערוך בענן" : "המחשב כבוי? אפשר לערוך בענן") + ", בלי הורדות מ-YouTube (קליפים מאפליקציית אלירן כן עוברים)."));
       if (remote.config?.cloudEdit) {
         const b = button("☁ ערוך בענן", null);
         b.onclick = run(b, async () => { await askCloud(s); if (e.st?.status === "failed") await askEdit(s); sync({ quiet: true }); });

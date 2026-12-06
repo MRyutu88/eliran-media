@@ -11,26 +11,26 @@
 // videos (a media item with vid, in the "תמונות" strip) and "📚 מדיה" (search the studio's clips, add one as the
 // background or as a pop-up).
 // Text in Hebrew; values from the take are set with textContent.
-import { readTake, PoseTrack } from "./take.js?v=22";
-import { FaceRig } from "./mapping.js?v=22";
-import { BG } from "./avatar.js?v=22";
+import { readTake, PoseTrack } from "./take.js?v=23";
+import { FaceRig } from "./mapping.js?v=23";
+import { BG } from "./avatar.js?v=23";
 import { newEdit, checkEdit, newId, sceneAt, sceneOut, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS, takeToOut, outToTake, outLength,
-         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval, seedEdit, allCuts, moveItems } from "./edit.js?v=22";
-import { seqOf, outView } from "./seq.js?v=22";
-import { joinsOf, setJoin, JOIN_STYLES, SWAP_DIRS } from "./joins.js?v=22";
-import { silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=22";
-import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=22";
-import { renderTake, support, SIZES } from "./render.js?v=22";
-import { BodyRig } from "./body.js?v=22";
-import { processVoice, voiceKey } from "./voice.js?v=22";
+         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval, seedEdit, allCuts, moveItems } from "./edit.js?v=23";
+import { seqOf, outView } from "./seq.js?v=23";
+import { joinsOf, setJoin, JOIN_STYLES, SWAP_DIRS } from "./joins.js?v=23";
+import { silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=23";
+import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=23";
+import { renderTake, support, SIZES } from "./render.js?v=23";
+import { BodyRig } from "./body.js?v=23";
+import { processVoice, voiceKey } from "./voice.js?v=23";
 import { composite, decode, mediaIds, hitImage, hitVideo, shownAt, segAt, videoNeeds, mixAudio, soundKey, layoutOf,
          SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS,
-         sourceFor, releaseIdle } from "./layers.js?v=22";
-import { addMusic, duckRanges, MUSIC_VOL, MUSIC_DUCK, DUCKS } from "./music.js?v=22";
-import { IDLES, TEXT_IDLES, AMTS, BURSTS, AMBS } from "./fx.js?v=22";
-import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS, CAT_STYLES, gateY } from "./text.js?v=22";
-import { CATS, DEFAULT_CAT, gradOf, gradColor, gradCss, colorsOf, videoCat } from "./look.js?v=22";
-import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=22";
+         sourceFor, releaseIdle } from "./layers.js?v=23";
+import { addMusic, duckRanges, MUSIC_VOL, MUSIC_DUCK, DUCKS } from "./music.js?v=23";
+import { IDLES, TEXT_IDLES, AMTS, BURSTS, AMBS } from "./fx.js?v=23";
+import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS, CAT_STYLES, gateY } from "./text.js?v=23";
+import { CATS, DEFAULT_CAT, gradOf, gradColor, gradCss, colorsOf, videoCat } from "./look.js?v=23";
+import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=23";
 
 const $ = (id) => document.getElementById(id);
 const fmtT = (ms) => {

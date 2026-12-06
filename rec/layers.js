@@ -7,13 +7,13 @@
 // the caller has set to the right time first (videoNeeds: the editor asks without waiting, the render waits).
 // Layouts per segment: "full" (the video on the whole frame, Eliran over it), "split" (video in the top half, Eliran in
 // the bottom half on the segment color), "corner" (a small window in front of Eliran, dragged like an image).
-import { BG } from "./avatar.js?v=22";
-import { drawVideo } from "./video.js?v=22";
-import { textCanvas, charCount, REF } from "./text.js?v=22";
-import { drawSubs } from "./subs.js?v=22";
-import { softLimit } from "./music.js?v=22";
-import { fillGrad, seedOf } from "./look.js?v=22";
-import { screenAt, drawSpeed, drawFlash, applyGlitch, applyImpact, idleAt, letterAt, drawBurst, BURST_MS, drawAmbient, hash } from "./fx.js?v=22";
+import { BG } from "./avatar.js?v=23";
+import { drawVideo } from "./video.js?v=23";
+import { textCanvas, charCount, REF } from "./text.js?v=23";
+import { drawSubs } from "./subs.js?v=23";
+import { softLimit } from "./music.js?v=23";
+import { fillGrad, seedOf } from "./look.js?v=23";
+import { screenAt, drawSpeed, drawFlash, applyGlitch, applyImpact, idleAt, letterAt, drawBurst, BURST_MS, drawAmbient, hash } from "./fx.js?v=23";
 
 export const MAX_SIDE = 2048; // decode size cap: enough for 1080x1920 with the slow zoom, small enough for a phone
 export const ANIMS = { pop: "צץ", slide: "החלקה", fade: "הופעה", cut: "חיתוך", stamp: "חותמת", drop: "נופל", spin: "מסתובב" }; // stamp / drop / spin: version 22

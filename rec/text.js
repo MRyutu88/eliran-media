@@ -7,8 +7,8 @@
 // Fonts: Karantina for titles, Secular One for the rest (the user's pick for subtitles, 06.12), and three more, local copies of the Google Fonts
 // subsets (SIL Open Font License) in fonts/, loaded with the FontFace API (no CSS), so the render never waits on a CDN.
 // Hebrew is drawn right to left (canvas direction "rtl" per line when the line starts with a Hebrew letter).
-import { CATS, DEFAULT_CAT, WHITE, DARK_TEXT, colorsOf, cutRect, wear, seedOf } from "./look.js?v=22";
-const V = "22";
+import { CATS, DEFAULT_CAT, WHITE, DARK_TEXT, colorsOf, cutRect, wear, seedOf } from "./look.js?v=23";
+const V = "23";
 export const REF = 1080; // the text canvas is drawn for a frame this wide, then scaled to the output
 const WRAP = 0.88;       // the widest line, as a fraction of the frame width
 
