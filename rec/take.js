@@ -14,8 +14,8 @@
 //                                                   order], matrix[16] (MediaPipe facialTransformationMatrix, column-major)
 //       "render"   Float64[render.count]            render frame times, ms since t0 (one video frame each)
 //       "audio"    raw bytes of the mic recording (header.audio.type), when there was a mic
-import { MAPPING } from "./mapping.js?v=20";
-import { STEP_MS, OUT_LEN } from "./body.js?v=20";
+import { MAPPING } from "./mapping.js?v=21";
+import { STEP_MS, OUT_LEN } from "./body.js?v=21";
 const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
 
 const MAGIC = "ELIRANPF", VERSION = 1;
@@ -87,26 +87,30 @@ export class TakeWriter {
       audio: rec.audio ? { type: rec.audio.type, startMs: rec.audio.startMs, bytes: audioBuf.length } : null,
       page: "share_site/rec take v1",
     };
-    const parts = [["detTime", detTime], ["det", det], ["render", render]];
-    if (audioBuf) parts.push(["audio", audioBuf]);
-    // The header carries the section offsets, which depend on the header length: compute until stable.
-    let sections = [], hdr;
-    for (let pass = 0; pass < 4; pass++) {
-      hdr = new TextEncoder().encode(JSON.stringify({ ...header, sections }));
-      let off = align8(16 + hdr.length);
-      const next = parts.map(([name, arr]) => { const s = { name, offset: off, bytes: arr.byteLength }; off = align8(off + arr.byteLength); return s; });
-      if (JSON.stringify(next) === JSON.stringify(sections)) break;
-      sections = next;
-    }
-    const total = sections.length ? align8(sections.at(-1).offset + sections.at(-1).bytes) : align8(16 + hdr.length);
-    const out = new Uint8Array(total), dv = new DataView(out.buffer);
-    for (let i = 0; i < 8; i++) out[i] = MAGIC.charCodeAt(i);
-    dv.setUint32(8, VERSION, true);
-    dv.setUint32(12, hdr.length, true);
-    out.set(hdr, 16);
-    parts.forEach(([, arr], i) => out.set(new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength), sections[i].offset));
-    return new Blob([out], { type: "application/octet-stream" });
+    return encodeTake(header, detTime, det, render, audioBuf);
   }
+}
+// The binary file from its parts (the header gets its section offsets here).
+function encodeTake(header, detTime, det, render, audioBuf) {
+  const parts = [["detTime", detTime], ["det", det], ["render", render]];
+  if (audioBuf) parts.push(["audio", audioBuf]);
+  // The header carries the section offsets, which depend on the header length: compute until stable.
+  let sections = [], hdr;
+  for (let pass = 0; pass < 4; pass++) {
+    hdr = new TextEncoder().encode(JSON.stringify({ ...header, sections }));
+    let off = align8(16 + hdr.length);
+    const next = parts.map(([name, arr]) => { const s = { name, offset: off, bytes: arr.byteLength }; off = align8(off + arr.byteLength); return s; });
+    if (JSON.stringify(next) === JSON.stringify(sections)) break;
+    sections = next;
+  }
+  const total = sections.length ? align8(sections.at(-1).offset + sections.at(-1).bytes) : align8(16 + hdr.length);
+  const out = new Uint8Array(total), dv = new DataView(out.buffer);
+  for (let i = 0; i < 8; i++) out[i] = MAGIC.charCodeAt(i);
+  dv.setUint32(8, VERSION, true);
+  dv.setUint32(12, hdr.length, true);
+  out.set(hdr, 16);
+  parts.forEach(([, arr], i) => out.set(new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength), sections[i].offset));
+  return new Blob([out], { type: "application/octet-stream" });
 }
 const align8 = (x) => (x + 7) & ~7;
 
@@ -137,6 +141,61 @@ export async function readTake(src) {
   return { header, frames, render, audio };
 }
 
+// Version 21, "🎙 הקלט מחדש": take B (a new recording of one take) appended to take A, as one performance file. B's
+// clock starts at A's end (at = A's length): its segments, drops, detections, frames and events are shifted by at, a
+// "start" event there puts the mapping in B's own start state (B may have another calibration), and the mic sound is
+// one file again: A's, then B's at its place, as 16-bit WAV (decode = Blob -> AudioBuffer at one rate, e.g. an
+// OfflineAudioContext's). -> {blob, at, header}. The take's live video (the result sheet) stays A's.
+export async function appendTake(A, B, decode) {
+  const at = A.header.durationMs, D = at + B.header.durationMs;
+  const names = [...new Set([...(A.header.shapes || []), ...(B.header.shapes || [])])];
+  const stride = 1 + names.length + 16, frames = [...A.frames, ...B.frames.map((f) => ({ ...f, t: f.t + at }))], n = frames.length;
+  const detTime = new Float64Array(n), det = new Float32Array(n * stride);
+  frames.forEach((f, i) => {
+    detTime[i] = f.t;
+    const o = i * stride, face = f.face;
+    det[o] = (face ? 1 : 0) | (face?.matrix ? 2 : 0);
+    if (face) { names.forEach((k, j) => { det[o + 1 + j] = face.shapes[k] ?? 0; }); if (face.matrix) det.set(face.matrix.slice(0, 16), o + 1 + names.length); }
+  });
+  const render = Float64Array.from([...A.render, ...[...B.render].map((t) => t + at)]);
+  const shift = (x) => ({ ...x, from: x.from + at, to: x.to + at });
+  const state = structuredClone(B.header.start);
+  state.lastSeen += at;
+  for (const f of Object.values(state.filters || {})) f.t += at;
+  const hA = A.header, hB = B.header;
+  // the sound: [A's start .. the new end] on the take clock
+  let audioBuf = null, audio = null;
+  const a = A.audio ? await decode(A.audio).catch(() => null) : null, b = B.audio ? await decode(B.audio).catch(() => null) : null;
+  if (a || b) {
+    const sr = (a || b).sampleRate, sA = a ? hA.audio?.startMs ?? 0 : 0, sB = hB.audio?.startMs ?? 0;
+    const len = Math.max(1, Math.round((D - sA) / 1000 * sr)), pcm = new Float32Array(len);
+    if (a) pcm.set(a.getChannelData(0).subarray(0, Math.max(0, Math.min(a.length, Math.round((at - sA) / 1000 * sr)))), 0);
+    if (b) { const off = Math.round((at + sB - sA) / 1000 * sr), src = b.getChannelData(0).subarray(0, Math.max(0, len - off)); pcm.set(src, off); }
+    audioBuf = wav16(pcm, sr);
+    audio = { type: "audio/wav", startMs: sA, bytes: audioBuf.length };
+  }
+  const header = {
+    ...hA, durationMs: D,
+    segments: [...(hA.segments || [{ from: 0, to: at }]), ...(hB.segments || [{ from: 0, to: hB.durationMs }]).map(shift)],
+    drops: [...(hA.drops || []), ...(hB.drops || []).map(shift)],
+    shapes: names, det: { count: n, stride, layout: hA.det.layout }, render: { count: render.length },
+    events: [...hA.events, { t: at, at, type: "start", state }, ...hB.events.map((e) => ({ ...e, t: e.t + at, at: (e.at ?? e.t) + at }))],
+    audio, appended: [...(hA.appended || []), { at, created: hB.created, settings: hB.settings, voice: hB.voice }],
+  };
+  delete header.sections;
+  return { blob: encodeTake(header, detTime, det, render, audioBuf), at, header };
+}
+// Mono 16-bit PCM WAV.
+function wav16(pcm, sr) {
+  const out = new Uint8Array(44 + pcm.length * 2), dv = new DataView(out.buffer);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) out[o + i] = s.charCodeAt(i); };
+  str(0, "RIFF"); dv.setUint32(4, 36 + pcm.length * 2, true); str(8, "WAVE"); str(12, "fmt ");
+  dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true); dv.setUint32(24, sr, true);
+  dv.setUint32(28, sr * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); str(36, "data"); dv.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) dv.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
+  return out;
+}
+
 // Drives a FaceRig from a take with the same calls as live: restore the start state, then rig.update(face, t) for each
 // detection at its recorded time and the recorded setting changes in order. feed(tv) applies everything up to tv
 // (ms since t0). Framing events are not applied: in replay the framing is the user's choice ("קרוב"/"מלא").
@@ -155,6 +214,7 @@ export function createReplay(take, rig, { onUpdate, onDet } = {}) {
       if (it.kind === "det") { rig.update(it.face, it.t); if (it.face) onUpdate?.(it.t); onDet?.(it.t, !!it.face); }
       else if (it.type === "mirror") rig.mirror = it.value;
       else if (it.type === "calib") rig.setCalibration(it.offset, it.base, it.offsetPos);
+      else if (it.type === "start") rig.restore(it.state); // version 21: a take recorded again, appended (appendTake)
     }
   }
   return { feed, durationMs: take.header.durationMs, get done() { return i >= items.length; } };
@@ -174,8 +234,14 @@ const GAP_MS = 120, SETTLE_STEPS = 120;
 // Version 19, smooth joins (joins.js): how long the jump between the pose before a join and the pose after it takes
 // to fade out, per channel: the mouth fast (the lips stay on the voice), eyes/brows/cheeks medium, head, position
 // and body slow. A big jump (head > 5° or position > 2 cm) also gets a blink centred on the join.
+// The pose "before" a join is read EDGE_MS before it: join times in the edit are rounded to whole ms (a segment
+// break at 6091.3 is 6091 there), and sample() counts a time within 1 ms of a break as after it.
+const EDGE_MS = 2.5;
 const D_MOUTH = 60, D_FACE = 150, D_BODY = 300, BLINK_MS = 90, BIG_RAD = 5 * Math.PI / 180, BIG_CM = 2;
 const smoothstep = (u) => u * u * (3 - 2 * u);
+// Version 21, holds: the mouth closes in 120 ms, the breath eases in over 400 ms (3.2 s a breath: ~0.7° of head pitch
+// and 0.25 cm up), a blink every 2.8 s from 0.7 s in.
+const HOLD_MOUTH = 120, HOLD_EASE = 400, BREATH_MS = 3200, BREATH_RAD = 0.7 * Math.PI / 180, BREATH_CM = 0.25, BLINK_EVERY = 2800;
 export class PoseTrack {
   // body = a BodyRig (body.js) or null.
   constructor(take, rig, body = null) {
@@ -284,10 +350,10 @@ export class PoseTrack {
   // The pose at output time o into dst: the take's pose there, plus the jump of the last smooth join fading out. The
   // pose before that join is itself blended (a join shortly after another one), at most a few levels deep.
   blended(o, J, depth, dst) {
-    this.vec(J.T(o), dst);
+    this.base(o, J, dst);
     const j = J.lastBefore(o, D_BODY);
     if (!j || j.style !== "smooth" || depth > 4) return dst;
-    const pre = this.blended(j.o - 0.5, J, depth + 1, this.tmp[2 * depth]), aft = this.vec(j.after, this.tmp[2 * depth + 1]);
+    const pre = this.blended(j.o - EDGE_MS, J, depth + 1, this.tmp[2 * depth]), aft = this.vec(j.after, this.tmp[2 * depth + 1]);
     const x = o - j.o, d = this.decay;
     for (let c = 0; c < dst.length; c++) {
       const u = x / d[c];
@@ -295,10 +361,29 @@ export class PoseTrack {
     }
     return dst;
   }
+  // The pose at output time o with no join blending: the take's pose there, or in a hold (version 21, seq.js) the held
+  // pose made alive: the mouth closes (and opens again at the end), a slow breath moves the head and shoulders, a
+  // blink every ~2.8 s. The breath and the mouth ease in and out, so the take goes on from the held pose exactly.
+  base(o, J, dst) {
+    const f = J.frame ? J.frame(o) : { t: J.T(o), hold: null };
+    this.vec(f.t, dst);
+    if (!f.hold) return dst;
+    const n = this.names.length, hu = f.hu, dur = f.hold.dur, edge = Math.min(hu, dur - hu);
+    const mouth = smoothstep(clampN(edge / HOLD_MOUTH, 0, 1)), env = smoothstep(clampN(edge / HOLD_EASE, 0, 1));
+    for (let c = 0; c < n; c++) if (this.decay[c] === D_MOUTH) dst[c] *= 1 - mouth;
+    const br = Math.sin(2 * Math.PI * hu / BREATH_MS) * env;
+    dst[n] += BREATH_RAD * br; dst[n + 4] += BREATH_CM * br;
+    const x = (hu - 700) % BLINK_EVERY;
+    if (hu > 700 && x < 2 * BLINK_MS && dur - hu > 2 * BLINK_MS) {
+      const b = smoothstep(1 - Math.abs(x - BLINK_MS) / BLINK_MS);
+      for (const c of this.blinks) dst[c] = Math.max(dst[c], b);
+    }
+    return dst;
+  }
   // Is the jump at join j big enough for a blink? (cached on the join; joinsOf builds new joins when the edit changes)
   big(j, J) {
     if (j.big == null) {
-      const n = this.names.length, a = this.blended(j.o - 0.5, J, 1, this.tmp[10]), b = this.vec(j.after, this.tmp[11]);
+      const n = this.names.length, a = this.blended(j.o - EDGE_MS, J, 1, this.tmp[10]), b = this.vec(j.after, this.tmp[11]);
       const dh = Math.max(Math.abs(a[n] - b[n]), Math.abs(a[n + 1] - b[n + 1]), Math.abs(a[n + 2] - b[n + 2]));
       const dp = Math.hypot(a[n + 3] - b[n + 3], a[n + 4] - b[n + 4], a[n + 5] - b[n + 5]);
       j.big = dh > BIG_RAD || dp > BIG_CM;
@@ -309,7 +394,7 @@ export class PoseTrack {
   sample(time) {
     let i = this.find(time);
     for (let q = this.breaks.length - 1; q >= 0; q--) {
-      if (this.breaks[q] > time) continue;
+      if (this.breaks[q] > time + 1) continue; // the edit keeps whole ms: a time just before a break is after it
       const f = this.breakFace[q];
       if (f >= 0 && time < this.t[f]) i = f;
       break;

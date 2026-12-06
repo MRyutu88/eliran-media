@@ -3,23 +3,24 @@
 // (play, share, save, delete) -> "נגן מחדש" drives Eliran from the file, and can record that to a new video ->
 // "ערוך" opens the timeline editor on the take (editor.js), which renders the edit offline to an MP4 (render.js).
 // Text in Hebrew; values from files are set with textContent.
-import { createStage } from "./avatar.js?v=20";
-import { createTracker } from "./tracking.js?v=20";
-import { FaceRig } from "./mapping.js?v=20";
-import { startRecording, pickType, frameDrawn } from "./recorder.js?v=20";
-import { TakeWriter, readTake, createReplay, EXT } from "./take.js?v=20";
-import { createEditor } from "./editor.js?v=20";
-import { mediaIds } from "./layers.js?v=20";
-import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=20";
-import { createStudio } from "./studio.js?v=20";
-import { createTicket } from "./ticket.js?v=20";
-import { desk, initDesk } from "./desk.js?v=20";
-import { createPC } from "./pc.js?v=20";
-import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=20";
+import { createStage } from "./avatar.js?v=21";
+import { createTracker } from "./tracking.js?v=21";
+import { FaceRig } from "./mapping.js?v=21";
+import { startRecording, pickType, frameDrawn } from "./recorder.js?v=21";
+import { TakeWriter, readTake, createReplay, appendTake, EXT } from "./take.js?v=21";
+import { checkEdit, newEdit, seedEdit, redoEdit } from "./edit.js?v=21";
+import { createEditor } from "./editor.js?v=21";
+import { mediaIds } from "./layers.js?v=21";
+import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, checkSettings, sameSettings, PRESET_FILE } from "./body.js?v=21";
+import { createStudio } from "./studio.js?v=21";
+import { createTicket } from "./ticket.js?v=21";
+import { desk, initDesk } from "./desk.js?v=21";
+import { createPC } from "./pc.js?v=21";
+import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js?v=21";
 
 // Must match <meta name="rec-version"> in index.html. A different value = the phone mixed cached files from two
 // versions: reload once with a fresh URL (index.html then comes fresh and asks for matching files).
-const REC_VERSION = "20";
+const REC_VERSION = "21";
 if (document.querySelector('meta[name="rec-version"]')?.content !== REC_VERSION) {
   const key = "rec-reload-" + REC_VERSION;
   if (!sessionStorage.getItem(key)) {
@@ -34,6 +35,7 @@ const $ = (id) => document.getElementById(id);
 const ui = {
   view: $("view"), cam: $("cam"), status: $("status"), fps: $("fps"), dot: $("rec-dot"), hint: $("hint"),
   pick: $("pick"), input: $("pick-input"), start: $("start"), record: $("record"), chips: $("chips"),
+  redoBar: $("redo-bar"), redoText: $("redo-text"), redoCancel: $("redo-cancel"),
   recCtl: $("rec-ctl"), recPause: $("rec-pause"), recRetake: $("rec-retake"), recGhost: $("rec-ghost-btn"),
   ghost: $("rec-ghost"), count: $("rec-count"),
   micRetry: $("mic-retry"), mirror: $("t-mirror"), showCam: $("t-cam"), fBody: $("f-body"), fClose: $("f-close"),
@@ -352,6 +354,7 @@ function lockUi(on) {
 // "ghost" over it: the last kept frame at 35%, to line the head and body up with it (a smaller jump to blend).
 const snaps = { start: newSnap(), end: newSnap() };
 let snapWant = null, countdown = null, ghostOn = true, ghostSrc = null;
+let redoing = null; // version 21: {rec, info} while a take of the editor is recorded again (startRedo)
 function newSnap() { const c = document.createElement("canvas"); c.width = 720; c.height = 1280; return c; }
 // The WebGL canvas can only be copied right after a render: the loop calls takeSnap() then.
 function takeSnap() {
@@ -377,7 +380,7 @@ const segWord = (n) => (n === 1 ? "קטע אחד" : `${n} קטעים`);
 function recUi() {
   const c = liveRec, paused = !!c?.paused;
   ui.recCtl.hidden = !c;
-  if (!c) { ui.ghost.hidden = true; ui.count.hidden = true; return; }
+  if (!c) { ui.ghost.hidden = !(redoing && ghostOn && ghostSrc); ui.count.hidden = true; return; }
   ui.recPause.textContent = paused ? "● המשך" : "⏸ השהה";
   ui.recPause.classList.toggle("main", paused);
   ui.recPause.disabled = !!countdown;
@@ -462,6 +465,8 @@ ui.record.onclick = async () => {
     return;
   }
   busy = true;
+  const redo = redoing; let reopen = null;
+  if (redo) { redoing = null; ui.redoBar.hidden = true; ghostSrc = null; }
   take = new TakeWriter(ctl.t0, rig, takeInfo(), ctl.toTake);
   liveRec = ctl;
   lockUi(true);
@@ -475,18 +480,21 @@ ui.record.onclick = async () => {
     take = null;
     say("שומר…");
     const perf = await writer.finish(out);
-    const at = Date.now(), base = `eliran-${stamp(new Date(at))}`;
-    let n = 1;
-    try { n = (await allTakes()).filter((t) => t.kind === "live").length + 1; } catch { /* name only */ }
-    const rec = {
-      id: String(at), name: `הקלטה ${n}`, base, at, ms: out.ms, kind: "live",
-      video: out.video.blob, videoType: out.video.type, perf, dets: writer.frames.length, audio: !!out.audio,
-      ...(out.segments.length > 1 || out.drops.length ? { segs: out.segments.length - out.drops.length, drops: out.drops.length } : {}),
-      ...ticket.stamp(),
-    };
-    await storeTake(rec);
-    say("");
-    openResult(rec);
+    if (redo) reopen = await finishRedo(redo, perf); // version 21: appended to the take it replaces
+    else {
+      const at = Date.now(), base = `eliran-${stamp(new Date(at))}`;
+      let n = 1;
+      try { n = (await allTakes()).filter((t) => t.kind === "live").length + 1; } catch { /* name only */ }
+      const rec = {
+        id: String(at), name: `הקלטה ${n}`, base, at, ms: out.ms, kind: "live",
+        video: out.video.blob, videoType: out.video.type, perf, dets: writer.frames.length, audio: !!out.audio,
+        ...(out.segments.length > 1 || out.drops.length ? { segs: out.segments.length - out.drops.length, drops: out.drops.length } : {}),
+        ...ticket.stamp(),
+      };
+      await storeTake(rec);
+      say("");
+      openResult(rec);
+    }
   } catch (e) {
     console.error(e);
     say("ההקלטה נכשלה בדפדפן הזה.", true);
@@ -499,7 +507,50 @@ ui.record.onclick = async () => {
     ui.record.classList.remove("rec");
     showMicState();
   }
+  if (reopen) { await openEditor(reopen.take); editor.selectTake(reopen.at); }
 };
+
+// ---- "🎙 הקלט מחדש" (version 21): a take of the editor recorded again --------------------------------------------
+// The editor closes and the recording screen says which take is recorded again, with the ghost of Eliran at its
+// start. "● התחל" records as usual (pause and "↺ שוב" too); at "■ סיים" the new recording is appended to the same
+// performance file (take.js appendTake) and the edit plays it in place of the old take (edit.js redoEdit), and the
+// editor opens on it. "✕ ביטול" goes back to the editor with nothing changed.
+function startRedo(rec, info) {
+  redoing = { rec, info };
+  ui.redoText.textContent = `🎙 מקליטים מחדש את טייק ${info.n} (${fmt(info.to - info.from)}). הרוח = איפה שהוא התחיל.`;
+  ui.redoBar.hidden = false;
+  ghostOn = true;
+  showGhost(info.ghost);
+  say("כשמוכנים: ● התחל הקלטה. הטייק החדש ייכנס במקום הישן (הישן נשמר, אפשר לחזור אליו).");
+  setTimeout(() => say(""), 6000);
+}
+ui.redoCancel.onclick = async () => {
+  const r = redoing;
+  if (!r || liveRec) return;
+  redoing = null; ui.redoBar.hidden = true; ghostSrc = null; recUi(); say("");
+  const t = (await allTakes()).find((x) => x.id === r.rec.id) || r.rec;
+  openEditor(t);
+};
+async function finishRedo({ rec, info }, perf) {
+  say("מחבר את הטייק החדש להקלטה…");
+  const orig = (await allTakes()).find((t) => t.id === rec.id) || rec;
+  const A = await readTake(orig.perf), B = await readTake(perf);
+  const ac = new OfflineAudioContext(1, 1, 48000);
+  const { blob, at, header } = await appendTake(A, B, async (b) => ac.decodeAudioData(await b.arrayBuffer()));
+  let edit = null;
+  try { edit = orig.edit ? checkEdit(structuredClone(orig.edit)) : null; } catch { edit = null; }
+  if (!edit) { edit = newEdit(A); seedEdit(edit, A.header); }
+  edit.takeMs ??= Math.round(A.header.durationMs);
+  redoEdit(edit, info, at, B.header);
+  edit.updated = Date.now();
+  const segs = header.segments.length - header.drops.length;
+  Object.assign(orig, { perf: blob, ms: header.durationMs, dets: header.det.count, edit, audio: orig.audio || !!B.audio,
+                        segs, drops: header.drops.length, redone: (orig.redone || 0) + 1 });
+  await putTake(orig);
+  say("✓ הטייק החדש במקום הישן. הישן נשמר: בעורך, בפאנל של הטייק, \"⇄ החזר את הגרסה הקודמת\".");
+  setTimeout(() => say(""), 6000);
+  return { take: orig, at };
+}
 
 async function storeTake(rec) {
   try {
@@ -775,7 +826,9 @@ const editor = createEditor({
   library: { list: () => studio.libraryList(), get: (lib) => studio.libraryClip(lib) },
   tracks: { list: () => studio.musicList(), get: (id) => studio.musicTrack(id) },
   pc,
+  rerecord: (rec, info) => startRedo(rec, info), // version 21: "🎙 הקלט מחדש" on a take in the editor
   onClose: (saved) => {
+    if (redoing) return; // the recording screen takes over (startRedo)
     gcMedia();
     if (media) keepAwake();
     countDrafts();
@@ -1107,7 +1160,7 @@ if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWor
 function openEditor(t) {
   if (!stage.vrm || liveRec) return;
   stopReplay();
-  editor.open(t);
+  return editor.open(t);
 }
 
 // ---- the loop -----------------------------------------------------------------------------------------------

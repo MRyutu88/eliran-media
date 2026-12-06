@@ -31,9 +31,9 @@
 // Git Data API only (blobs, trees, commits, refs): GitHub refuses blobs over ~40 MB, so a file over PART is stored as
 // <path>.000, .001, ... and joined when read (scripts/studio_sync.py does the same). The token (fine-grained, Contents
 // read/write on eliran-studio only) is kept in this browser's localStorage and goes only to api.github.com.
-import { readTake, EXT } from "./take.js?v=20";
-import { libClips } from "./edit.js?v=20";
-import { desk } from "./desk.js?v=20";
+import { readTake, EXT } from "./take.js?v=21";
+import { libClips } from "./edit.js?v=21";
+import { desk } from "./desk.js?v=21";
 
 const CFG_KEY = "eliran-studio", STATE_KEY = "eliran-studio-state";
 const REPO = "MRyutu88/eliran-studio", API = "https://api.github.com", PART = 32 * 2 ** 20;

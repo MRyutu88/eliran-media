@@ -11,16 +11,18 @@
 // the edit's cuts (frame f = output time f/fps -> take time outToTake), the sound is cut the same way (cuts.js), clips
 // that wait for approval are left out (edit.js withoutPending), subtitles are drawn (subs.js), and the MP4 is written
 // as Blob parts (moov at the end) instead of one ArrayBuffer, so a 5-minute take does not hold the file in memory.
+// Since version 21 (seq.js): frame f = output time f/fps, which can be a hold (Eliran's held pose, take.js) or a
+// take played in another order; the scene, the clips and the sound are on the output clock, the subtitles on the take's.
 import { Muxer, StreamTarget } from "mp4-muxer";
-import { sceneAt, applyScene, outToTake, outLength, withoutPending } from "./edit.js?v=20";
-import { joinsOf } from "./joins.js?v=20";
-import { cutBuffer } from "./cuts.js?v=20";
-import { subPages } from "./subs.js?v=20";
-import { processVoice } from "./voice.js?v=20";
-import { composite, mixAudio, videoNeeds, sourceFor, releaseIdle } from "./layers.js?v=20";
-import { addMusic, duckRanges } from "./music.js?v=20";
-import { audioOf } from "./video.js?v=20";
-import { loadFonts } from "./text.js?v=20";
+import { sceneOut, applyScene, outToTake, outLength, withoutPending } from "./edit.js?v=21";
+import { seqOf, outView } from "./seq.js?v=21";
+import { joinsOf } from "./joins.js?v=21";
+import { subPages } from "./subs.js?v=21";
+import { processVoice } from "./voice.js?v=21";
+import { composite, mixAudio, videoNeeds, sourceFor, releaseIdle } from "./layers.js?v=21";
+import { addMusic, duckRanges } from "./music.js?v=21";
+import { audioOf } from "./video.js?v=21";
+import { loadFonts } from "./text.js?v=21";
 
 const PHYS_DT = 1 / 60, SETTLE = 90; // physics step; steps at the start pose before frame 0 so the hat is at rest
 const CUT_SETTLE = 30; // at a cut (version 13) the hat starts again from rest and settles at the new pose
@@ -63,15 +65,17 @@ export async function support() {
 export async function renderTake({ stage, pose, edit: draft, take, opts, voice, bitmaps, videos, music = null }) {
   const [w, h] = SIZES[opts.size] || SIZES["720"], fps = opts.fps || 30, ss = opts.ss || 1;
   const edit = withoutPending(draft); // pending clips (approved: false) never go into the video
-  const takeMs = take.header.durationMs, durationMs = outLength(edit, takeMs);
+  const takeMs = take.header.durationMs;
+  edit.takeMs = takeMs; // the copy: the take order (seq.js) needs the take's length
+  const durationMs = outLength(edit, takeMs), view = outView(edit, takeMs), S = seqOf(edit, takeMs);
   const frames = Math.max(1, Math.round(durationMs / 1000 * fps)), pages = subPages(edit.subs, edit);
   const bitrate = Math.round((w * h * fps) * (fps > 30 ? 0.12 : 0.16)); // ~8.8 Mbps 720p60, ~10 Mbps 1080p30
   const vcfg = await pickVideoConfig(w, h, fps, bitrate);
   if (!vcfg) throw new Error("no-h264");
   if (edit.texts?.length || edit.subs?.words?.length) await loadFonts(); // texts and subtitles use the page's own fonts
 
-  // ---- audio: the mic file decoded and processed, plus the background videos' sound, mixed on the take clock
-  // (the voice shifted by audio.startMs after t0), cut to the video length
+  // ---- audio: the mic file decoded and processed, plus the background videos' sound, mixed on the output clock
+  // (version 21: the voice's kept parts laid where they play, silent in the holds; the clips on the output clock)
   let audio = null;
   try {
     let vbuf = null;
@@ -84,8 +88,7 @@ export async function renderTake({ stage, pose, edit: draft, take, opts, voice, 
     }
     const sr = vbuf?.sampleRate || 48000, sounds = new Map();
     for (const [id, src] of videos || []) if (src?.audio && src.blob) sounds.set(id, await audioOf(src.blob, sr));
-    const mix = mixAudio({ voice: vbuf, voiceStart: take.header.audio?.startMs ?? 0, edit, sounds, lengthMs: takeMs, sampleRate: sr });
-    let buf = cutBuffer(mix, edit, takeMs); // the output's sound: the cut parts out, a 6 ms fade at each join
+    let buf = mixAudio({ voice: vbuf, voiceStart: take.header.audio?.startMs ?? 0, edit: view, sounds, lengthMs: durationMs, sampleRate: sr, kept: S.kept });
     const track = edit.music && music ? await audioOf(music, sr) : null;
     if (track) buf = addMusic(buf, track, edit.music, duckRanges(vbuf, take.header.audio?.startMs ?? 0, edit), durationMs);
     const acfg = buf && await pickAudioConfig(buf.sampleRate, buf.numberOfChannels);
@@ -113,7 +116,7 @@ export async function renderTake({ stage, pose, edit: draft, take, opts, voice, 
   stage.background(null); // Eliran on a transparent clear; the background is a layer
   const vrm = stage.vrm, gl = stage.renderer.domElement;
   const J = joinsOf(edit); // version 19: smooth joins blend the pose (take.js atOut); the others reset the hat
-  const setAt = (o) => { const t = outToTake(edit, o); pose.atOut(o, J); applyScene(stage, sceneAt(edit, t, stage)); }; // o = output ms
+  const setAt = (o) => { pose.atOut(o, J); applyScene(stage, sceneOut(edit, o, stage)); }; // o = output ms
   try {
     vrm.springBoneManager?.reset();
     setAt(0);
@@ -123,7 +126,7 @@ export async function renderTake({ stage, pose, edit: draft, take, opts, voice, 
     for (let f = 0; f < frames; f++) {
       if (opts.signal?.cancel) throw new Error("cancel");
       if (fail) throw fail;
-      const o = f * 1000 / fps, t = outToTake(edit, o); // output time -> take time (the cuts left out)
+      const o = f * 1000 / fps, t = outToTake(edit, o); // output time -> take time (the cuts left out; in a hold the held moment)
       // physics: fixed 1/60 s steps up to this frame, the pose/effects set at each step's time
       while (physT + PHYS_DT * 1000 <= o + 1e-6) {
         const jo = J.at(physT, physT + PHYS_DT * 1000), jump = !!jo && jo.style !== "smooth";
@@ -139,10 +142,10 @@ export async function renderTake({ stage, pose, edit: draft, take, opts, voice, 
         vrm.humanoid.update(); vrm.expressionManager?.update(); vrm.nodeConstraintManager?.update();
       }
       stage.renderer.render(stage.scene, stage.camera);
-      const needs = videoNeeds(edit, t);
+      const needs = videoNeeds(view, o);
       releaseIdle(videos, needs);
       for (const n of needs) { const v = sourceFor(videos, n); if (v) await v.frameAt(n.ms); } // exact frames
-      composite(g, w, h, edit, t, gl, bitmaps, { pages }, videos); // ss = 2: Eliran scaled down, each output pixel = 2x2 rendered pixels
+      composite(g, w, h, view, o, gl, bitmaps, { pages, subT: t }, videos); // ss = 2: Eliran scaled down, each output pixel = 2x2 rendered pixels
       window.__rec?.probeRender?.(f, g); // local tests only: read the composed frame before encoding
       const frame = new VideoFrame(out, { timestamp: Math.round(f * 1e6 / fps), duration: Math.round(1e6 / fps) });
       venc.encode(frame, { keyFrame: f % (fps * 2) === 0 });

@@ -2,8 +2,8 @@
 // {track, vol, duck, from} = one track under the whole video, lowered while Eliran speaks. It is added on the OUTPUT
 // clock, after the cuts, so it plays on without a jump where the take is cut. The editor's playback and the render use
 // the same addMusic(), so they sound the same. (On the PC the same idea was only `render_video.py music`.)
-import { takeToOut } from "./edit.js?v=20";
-import { voiceRanges } from "./cuts.js?v=20";
+import { seqOf } from "./seq.js?v=21";
+import { voiceRanges } from "./cuts.js?v=21";
 
 export const MUSIC_VOL = 0.2, MUSIC_DUCK = 0.65; // a new music strip: the track at 20%, 65% lower while he talks
 export const DUCKS = [[0, "בלי"], [0.4, "עדינה"], [0.65, "רגילה"], [0.85, "חזקה"]];
@@ -15,13 +15,16 @@ const FADE_IN = 1000, FADE_OUT = 1500;
 // the take) taken through the cuts. -> [{from, to}] ms, sorted, close ones joined.
 export function duckRanges(voice, voiceStart, edit) {
   if (!voice) return [];
+  const S = seqOf(edit), all = [];
+  // version 21: where each voice range plays (a take moved or recorded again plays elsewhere; the holds are quiet)
+  for (const r of voiceRanges(voice.getChannelData(0), voice.sampleRate, GAP))
+    for (const [from, to] of S.outRanges(r.from + voiceStart, r.to + voiceStart)) if (to - from >= 20) all.push({ from, to });
+  all.sort((a, b) => a.from - b.from);
   const out = [];
-  for (const r of voiceRanges(voice.getChannelData(0), voice.sampleRate, GAP)) {
-    const from = takeToOut(edit, r.from + voiceStart), to = takeToOut(edit, r.to + voiceStart);
-    if (to - from < 20) continue; // inside a cut
+  for (const r of all) {
     const last = out[out.length - 1];
-    if (last && from - last.to < GAP) last.to = Math.max(last.to, to);
-    else out.push({ from, to });
+    if (last && r.from - last.to < GAP) last.to = Math.max(last.to, r.to);
+    else out.push({ ...r });
   }
   return out;
 }

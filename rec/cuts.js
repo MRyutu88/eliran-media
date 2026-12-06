@@ -2,7 +2,7 @@
 // (edit.js) leave take ranges out of the output. This file finds the silences in Eliran's voice ("🔇 הסר שתיקות",
 // all in the browser, no PC) and makes the output's sound: the take-clock mix with the cut parts taken out and a short
 // fade at every join. Plain functions on Float32Arrays, so Node tests can run them (tests/studio/edit_format.mjs).
-import { keptRanges, allCuts } from "./edit.js?v=20";
+import { keptRanges, allCuts } from "./edit.js?v=21";
 
 // How eager "הסר שתיקות" is: the shortest pause that is cut, and how much quiet is left on each side of it.
 export const SILENCE = {

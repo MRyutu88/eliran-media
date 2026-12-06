@@ -3,9 +3,9 @@
 // top of everything in every editor and render frame (layers.js composite). The words come from the transcript (the
 // PC's Whisper through the studio repo, or a project), or are typed and spread over the speech (spreadWords).
 // Pages and layout are plain functions, so Node tests run them; drawing needs a 2D context.
-import { FONTS } from "./text.js?v=20";
-import { SUB_STYLE, isCut, takeToOut } from "./edit.js?v=20";
-import { colorsOf, videoCat } from "./look.js?v=20";
+import { FONTS } from "./text.js?v=21";
+import { SUB_STYLE, isCut, takeToOut, allCuts } from "./edit.js?v=21";
+import { colorsOf, videoCat } from "./look.js?v=21";
 
 const GAP_MS = 700;   // a pause longer than this starts a new page
 const HOLD_MS = 350;  // a page stays this long after its last word (unless the next one starts first)
@@ -30,14 +30,15 @@ const words = (subs) => [...(subs?.words || [])].filter((x) => String(x.w || "")
 // mistake must not stay in its line; kept < 150 ms, or under half a short word), and a pause is measured on the output
 // clock (a cut silence is no pause). A typed word spread over the speech can span a cut and still be heard: it stays.
 export function subPages(subs, edit = null) {
-  const cut = edit?.cuts?.length ? edit : null, out = (t) => (cut ? takeToOut(cut, t) : t);
+  const cut = allCuts(edit || {}).length || edit?.holds?.length || edit?.order?.length ? edit : null, out = (t) => (cut ? takeToOut(cut, t) : t);
   const st = subStyle(subs), max = Math.max(1, st.words | 0), pages = [];
   const heard = (x) => { const k = out(x.t + x.d) - out(x.t); return k > 0 ? k >= Math.min(150, x.d / 2) : !isCut(cut, x.t); };
   const list = words(subs).filter((x) => !cut || heard(x));
   let cur = null;
   list.forEach((x) => {
     const prev = cur?.words[cur.words.length - 1];
-    const brk = !cur || cur.words.length >= max || out(x.t) - out(prev.t + prev.d) > GAP_MS || /[.?!…]["'”׳״]?$/.test(prev.w);
+    const gap = cur ? out(x.t) - out(prev.t + prev.d) : 0; // < 0: the next word plays earlier (a reordered take, version 21)
+    const brk = !cur || cur.words.length >= max || gap > GAP_MS || gap < -1 || /[.?!…]["'”׳״]?$/.test(prev.w);
     if (brk) { cur = { i: pages.length, from: x.t, to: x.t + x.d, words: [] }; pages.push(cur); }
     cur.words.push({ ...x, ref: x });
     cur.to = Math.max(cur.to, x.t + x.d);

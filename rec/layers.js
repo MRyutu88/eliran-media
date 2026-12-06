@@ -7,12 +7,12 @@
 // the caller has set to the right time first (videoNeeds: the editor asks without waiting, the render waits).
 // Layouts per segment: "full" (the video on the whole frame, Eliran over it), "split" (video in the top half, Eliran in
 // the bottom half on the segment color), "corner" (a small window in front of Eliran, dragged like an image).
-import { BG } from "./avatar.js?v=20";
-import { drawVideo } from "./video.js?v=20";
-import { textCanvas, charCount, REF } from "./text.js?v=20";
-import { drawSubs } from "./subs.js?v=20";
-import { softLimit } from "./music.js?v=20";
-import { fillGrad } from "./look.js?v=20";
+import { BG } from "./avatar.js?v=21";
+import { drawVideo } from "./video.js?v=21";
+import { textCanvas, charCount, REF } from "./text.js?v=21";
+import { drawSubs } from "./subs.js?v=21";
+import { softLimit } from "./music.js?v=21";
+import { fillGrad } from "./look.js?v=21";
 
 export const MAX_SIDE = 2048; // decode size cap: enough for 1080x1920 with the slow zoom, small enough for a phone
 export const ANIMS = { pop: "צץ", slide: "החלקה", fade: "הופעה", cut: "חיתוך" };
@@ -302,7 +302,7 @@ export function composite(g, w, h, edit, t, gl, bitmaps, opts = {}, videos = nul
   if (layoutOf(at.cur) === "corner") drawCorner(g, w, h, at.cur, t, videos, q, opts.sel === at.cur.id);
   drawImages(g, w, h, edit, t, bitmaps, videos, "front", opts.sel);
   drawTexts(g, w, h, edit, t, "front", opts.sel); // texts on top of everything
-  drawSubs(g, w, h, edit, t, opts.pages); // and the subtitles over them (version 13, subs.js; pages = subPages, cached)
+  drawSubs(g, w, h, edit, opts.subT ?? t, opts.pages); // and the subtitles over them (version 13, subs.js; pages = subPages, cached; since version 21 on the take clock: opts.subT)
 }
 
 // The corner video under the point (fx, fy frame fractions) at t, or null: the segment shown then.
@@ -322,7 +322,10 @@ export function hitVideo(edit, t, fx, fy, videos) {
 // the render, so they sound the same. The music is not here: it is added on the output clock, after the cuts (music.js).
 // sounds = Map vid -> AudioBuffer at sampleRate (null = no sound). -> AudioBuffer, or null when there is nothing.
 export const VOL = 0.5;
-export function mixAudio({ voice, voiceStart = 0, edit, sounds, lengthMs, sampleRate }) {
+// Since version 21 the mix is made on the OUTPUT clock: edit = seq.js outView(edit) (the clips on the output clock),
+// kept = seq.kept ([{from, to, o0}]: the voice's take ranges and where each plays, in output order; a 6 ms fade at
+// each end so a join does not click), lengthMs = the output's length. Without kept it is the take clock, as before.
+export function mixAudio({ voice, voiceStart = 0, edit, sounds, lengthMs, sampleRate, kept = null }) {
   const sr = voice?.sampleRate || sampleRate || 48000, n = Math.max(1, Math.round(lengthMs / 1000 * sr));
   const segs = segments(edit), used = [];
   // the same video going on across a segment change (a layout change mid-video) is not faded there
@@ -344,7 +347,22 @@ export function mixAudio({ voice, voiceStart = 0, edit, sounds, lengthMs, sample
   const ch = Math.min(2, Math.max(voice?.numberOfChannels || 1, ...used.map((u) => u.buf.numberOfChannels)));
   const out = new AudioBuffer({ length: n, numberOfChannels: ch, sampleRate: sr });
   const data = [...Array(ch)].map((_, c) => out.getChannelData(c));
-  if (voice) {
+  if (voice && kept) {
+    const F = Math.max(1, Math.round(0.006 * sr));
+    for (const r of kept) {
+      const a = Math.round(r.o0 / 1000 * sr), len = Math.round((r.to - r.from) / 1000 * sr), src0 = Math.round((r.from - voiceStart) / 1000 * sr);
+      for (let c = 0; c < ch; c++) {
+        const src = voice.getChannelData(Math.min(c, voice.numberOfChannels - 1)), d = data[c];
+        for (let i = 0; i < len; i++) {
+          const o = a + i, j = src0 + i;
+          if (o < 0 || j < 0) continue;
+          if (o >= n || j >= src.length) break;
+          const g = Math.min(1, (i + 1) / F, (len - i) / F);
+          d[o] = src[j] * g;
+        }
+      }
+    }
+  } else if (voice) {
     const shift = Math.round(voiceStart / 1000 * sr);
     for (let c = 0; c < ch; c++) {
       const src = voice.getChannelData(Math.min(c, voice.numberOfChannels - 1)), d = data[c];

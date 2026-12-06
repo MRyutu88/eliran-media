@@ -11,24 +11,25 @@
 // videos (a media item with vid, in the "תמונות" strip) and "📚 מדיה" (search the studio's clips, add one as the
 // background or as a pop-up).
 // Text in Hebrew; values from the take are set with textContent.
-import { readTake, PoseTrack } from "./take.js?v=20";
-import { FaceRig } from "./mapping.js?v=20";
-import { BG } from "./avatar.js?v=20";
-import { newEdit, checkEdit, newId, sceneAt, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS, takeToOut, outToTake, outLength,
-         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval, seedEdit, allCuts } from "./edit.js?v=20";
-import { joinsOf, setJoin, JOIN_STYLES, SWAP_DIRS } from "./joins.js?v=20";
-import { cutBuffer, silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=20";
-import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=20";
-import { renderTake, support, SIZES } from "./render.js?v=20";
-import { BodyRig } from "./body.js?v=20";
-import { processVoice, voiceKey } from "./voice.js?v=20";
+import { readTake, PoseTrack } from "./take.js?v=21";
+import { FaceRig } from "./mapping.js?v=21";
+import { BG } from "./avatar.js?v=21";
+import { newEdit, checkEdit, newId, sceneAt, sceneOut, applyScene, cameraAt, COLORS, EFFECTS, DIRS, SHOTS, takeToOut, outToTake, outLength,
+         isCut, mergeCuts, keptRanges, pendingClips, setClipApproval, seedEdit, allCuts, moveItems } from "./edit.js?v=21";
+import { seqOf, outView } from "./seq.js?v=21";
+import { joinsOf, setJoin, JOIN_STYLES, SWAP_DIRS } from "./joins.js?v=21";
+import { silenceCuts, findSilences, speechRanges, SILENCE } from "./cuts.js?v=21";
+import { subPages, spreadWords, subStyle, SUB_SPOTS, SUB_COLORS } from "./subs.js?v=21";
+import { renderTake, support, SIZES } from "./render.js?v=21";
+import { BodyRig } from "./body.js?v=21";
+import { processVoice, voiceKey } from "./voice.js?v=21";
 import { composite, decode, mediaIds, hitImage, hitVideo, shownAt, segAt, videoNeeds, mixAudio, soundKey, layoutOf,
          SEG_KEYS, LAYOUTS, CORNER, VOL, ANIMS, SLIDE_DIRS, SPOTS, videoTime, clipEnd, TEXT_ANIMS, TEXT_SPOTS,
-         sourceFor, releaseIdle } from "./layers.js?v=20";
-import { addMusic, duckRanges, MUSIC_VOL, MUSIC_DUCK, DUCKS } from "./music.js?v=20";
-import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS, CAT_STYLES, gateY } from "./text.js?v=20";
-import { CATS, DEFAULT_CAT, gradOf, gradColor, gradCss, colorsOf, videoCat } from "./look.js?v=20";
-import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=20";
+         sourceFor, releaseIdle } from "./layers.js?v=21";
+import { addMusic, duckRanges, MUSIC_VOL, MUSIC_DUCK, DUCKS } from "./music.js?v=21";
+import { loadFonts, TEXT_STYLES, TEXT_COLORS, FONTS, CAT_STYLES, gateY } from "./text.js?v=21";
+import { CATS, DEFAULT_CAT, gradOf, gradColor, gradCss, colorsOf, videoCat } from "./look.js?v=21";
+import { VideoSource, audioOf, drawVideo, supported as videoSupported } from "./video.js?v=21";
 
 const $ = (id) => document.getElementById(id);
 const fmtT = (ms) => {
@@ -36,9 +37,9 @@ const fmtT = (ms) => {
   return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`;
 };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const ROW = { camera: 0, effects: 1, bg: 2, media: 3, text: 4, subs: 5, markers: 6, music: 7 }; // music: only when there is one
+const ROW = { takes: 0, camera: 1, effects: 2, bg: 3, media: 4, text: 5, subs: 6, markers: 7, music: 8 }; // music: only when there is one; takes since version 21
 const PANELS = ["cuts", "subs", "music", "library"]; // panels that are not an item on the strips
-const RULER = 18, ROW_H = 28;
+const RULER = 18, ROW_H = 25; // version 21: 25 (was 28), so the takes row fits in about the old height
 const secs = (ms) => (ms / 1000).toFixed(1);
 const light = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); return r * 0.3 + g * 0.59 + b * 0.11 > 150; };
 
@@ -55,7 +56,7 @@ export function createEditor(ctx) {
     root: $("editor"), title: $("ed-title"), play: $("ed-play"), time: $("ed-time"), undo: $("ed-undo"),
     zin: $("ed-zin"), zout: $("ed-zout"), set: $("ed-set"), tl: $("ed-tl"), content: $("ed-content"), add: $("ed-add"),
     addCam: $("ed-add-cam"), addFx: $("ed-add-fx"), addBg: $("ed-add-bg"), addImg: $("ed-add-img"), addText: $("ed-add-text"), pick: $("ed-pick"),
-    add2: $("ed-add2"), addCut: $("ed-add-cut"), addMark: $("ed-add-mark"), addSubs: $("ed-add-subs"), pending: $("ed-pending"),
+    add2: $("ed-add2"), addCut: $("ed-add-cut"), addHold: $("ed-add-hold"), addMark: $("ed-add-mark"), addSubs: $("ed-add-subs"), pending: $("ed-pending"),
     pickVid: $("ed-pick-vid"), pickAudio: $("ed-pick-audio"), addMusic: $("ed-add-music"), addLib: $("ed-add-lib"),
     comp: $("ed-comp"),
     sheet: $("ed-sheet"), shTitle: $("ed-sh-title"), shBody: $("ed-sh-body"), shHere: $("ed-sh-here"),
@@ -76,13 +77,16 @@ export function createEditor(ctx) {
     try { edit = checkEdit(rec.edit) ? structuredClone(rec.edit) : newEdit(data); }
     catch { ctx.say("העריכה נשמרה בגרסה חדשה יותר של הדף. לרענן את הדף.", true); return; }
     seedEdit(edit, data.header); // version 19: the pause points and thrown-away takes of a take recorded in segments
+    edit.takeMs = Math.round(data.header.durationMs); // version 21: the takes can play in another order (seq.js)
     const rig = new FaceRig(stage.vrm);
     const body = new BodyRig(stage.vrm, stage, ctx.bodySettings);
-    S = { rec, data, edit, pose: new PoseTrack(data, rig, body), dur: data.header.durationMs, tv: 0, k: 0.06,
+    S = { rec, data, edit, pose: new PoseTrack(data, rig, body), dur: data.header.durationMs, _tv: 0, o: 0, at: null, k: 0.06,
           playing: false, sel: null, undo: [], buffer: null, raw: null, voiceKey: null, src: null, rendering: false,
           bmp: new Map(), thumbs: new Map(), videos: new Map(), sounds: new Map(), mix: null, mixKey: null, notes: new Map(),
           outMix: null, outKey: null, pages: subPages(edit.subs, edit), cutA: null, silLevel: "normal", subText: "",
           track: null, trackId: null, trackJob: Promise.resolve(), tracks: null, library: null, libQ: "" };
+    // the take time at the playhead; setting it (older code, tests) moves the playhead there on the output clock
+    Object.defineProperty(S, "tv", { get() { return this._tv; }, set(t) { this._tv = t; this.o = O(t); this.at = null; } });
     await loadMedia(mediaIds(edit));
     await Promise.race([loadFonts(), new Promise((r) => setTimeout(r, 4000))]); // local files; a slow one draws later
     if (data.audio) {
@@ -139,26 +143,27 @@ export function createEditor(ctx) {
   }
   // The sound played in the editor: the voice + the background videos' sound (layers.js mixAudio, as the render).
   // Mixed again only when the voice or the video segments change; playback goes on from the same point.
+  // Since version 21 the mix is made on the output clock (the voice's kept parts where they play, silent in the holds,
+  // the clips on the output clock: seq.js), so it is made again when the cuts, holds or the takes' order change too.
   function remix() {
     if (!S) return;
-    const sr = S.buffer?.sampleRate || ctx.getAudio()?.sampleRate || 48000;
-    const key = soundKey(S.edit) + "|" + S.voiceKey + "|" + sr + "|" + [...S.sounds.keys()].join(",");
-    if (key === S.mixKey) { recut(); return; } // the mix is the same; the cuts may have changed
+    const sr = S.buffer?.sampleRate || ctx.getAudio()?.sampleRate || 48000, Q = seqOf(S.edit, S.dur), view = outView(S.edit, S.dur);
+    const key = soundKey(view) + "|" + S.voiceKey + "|" + sr + "|" + [...S.sounds.keys()].join(",") + "|" + JSON.stringify(Q.kept) + "|" + Q.outLen;
+    if (key === S.mixKey) { recut(); return; } // the mix is the same; the music may have changed
     S.mixKey = key;
     const sounds = new Map([...S.sounds].filter(([, b]) => b && b.sampleRate === sr));
-    S.mix = mixAudio({ voice: S.buffer, voiceStart: S.data.header.audio?.startMs ?? 0, edit: S.edit, sounds, lengthMs: S.dur, sampleRate: sr });
+    S.mix = mixAudio({ voice: S.buffer, voiceStart: S.data.header.audio?.startMs ?? 0, edit: view, sounds, lengthMs: Q.outLen, sampleRate: sr, kept: Q.kept });
     S.outKey = null;
     recut();
   }
-  // The output's sound (version 13): the take-clock mix with the cuts taken out (cuts.js), then the music under it,
-  // ducked while he talks (version 16, music.js); made again when the cuts or the music change.
+  // The output's sound: the mix, then the music under it, ducked while he talks (version 16, music.js).
   function recut() {
     if (!S) return;
     const m = S.edit.music, tr = m && S.track?.id === m.track ? S.track.buf : null;
-    const key = JSON.stringify([allCuts(S.edit).map((c) => [c.from, c.to]), tr ? [m.track, m.vol, m.duck, m.from] : 0]);
+    const key = JSON.stringify([S.mixKey, tr ? [m.track, m.vol, m.duck, m.from] : 0]);
     if (key === S.outKey) return;
     S.outKey = key;
-    let out = cutBuffer(S.mix, S.edit, S.dur);
+    let out = S.mix;
     if (tr && (!out || out.sampleRate === tr.sampleRate))
       out = addMusic(out, tr, m, duckRanges(S.buffer, voiceStart(), S.edit), outLength(S.edit, S.dur));
     S.outMix = out;
@@ -196,7 +201,7 @@ export function createEditor(ctx) {
   function changed(snapshot) {
     if (snapshot) { S.undo.push(snapshot); if (S.undo.length > 50) S.undo.shift(); }
     S.edit.updated = Date.now();
-    if (isCut(S.edit, S.tv)) S.tv = Math.min(S.dur, T(O(S.tv))); // the playhead never rests inside a cut part
+    refix(); // the playhead stays on its moment (or in its hold); never inside a cut part
     S.pages = subPages(S.edit.subs, S.edit);
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flushSave, 400);
@@ -235,14 +240,26 @@ export function createEditor(ctx) {
 
   // ---- playback -----------------------------------------------------------------------------------------------
   // Output time <-> take time (version 13: the cut parts are left out of the output, edit.js).
+  // Since version 21 the playhead is kept on the output clock (S.o; S.tv = the take time there, the held moment in a
+  // hold; S.at = the hold it is in and how far, so an edit keeps it there): seq.js.
   const O = (t) => takeToOut(S.edit, t), T = (o) => outToTake(S.edit, o);
-  const outDur = () => outLength(S.edit, S.dur);
+  const Q = () => seqOf(S.edit, S.dur);
+  const outDur = () => Q().outLen;
+  const span = (t, tEnd) => Q().spanOut(t, tEnd); // an item from take time t to tEnd on the output: [o0, o1]
+  function setO(o) {
+    const f = Q().at(Math.min(outDur(), Math.max(0, o)));
+    S.o = f.o; S._tv = f.t; S.at = f.hold ? { hold: f.hold.id, hu: f.hu } : null;
+  }
+  function refix() {
+    const h = S.at && Q().pieces.find((p) => p.kind === "hold" && p.hold.id === S.at.hold);
+    if (h) setO(h.o0 + Math.min(S.at.hu, h.o1 - h.o0 - 1)); else setO(O(S.tv));
+  }
   function play() {
     if (!S || S.playing) return;
-    if (O(S.tv) >= outDur() - 10) seek(0);
+    if (S.o >= outDur() - 10) seek(0);
     S.playing = true;
     ui.play.textContent = "❚❚";
-    const ac = ctx.getAudio(), now = performance.now(), out = O(S.tv);
+    const ac = ctx.getAudio(), now = performance.now(), out = S.o;
     S.p0 = { perf: now, out };
     if (S.outMix && ac) { // the output's sound (the mix on the take clock, the cuts taken out)
       const when = ac.currentTime + 0.06;
@@ -263,11 +280,13 @@ export function createEditor(ctx) {
   }
   ui.play.onclick = () => (S?.playing ? pause() : play());
   function seek(t, jump = false) {
-    S.tv = Math.min(S.dur, Math.max(0, t));
-    if (isCut(S.edit, S.tv)) S.tv = Math.min(S.dur, T(O(S.tv)));
+    setO(O(Math.min(S.dur, Math.max(0, t))));
     if (jump) stage.vrm.springBoneManager?.reset();
   }
-  const seekOut = (o, jump) => seek(T(Math.min(outDur(), Math.max(0, o))), jump);
+  function seekOut(o, jump = false) {
+    setO(o);
+    if (jump) stage.vrm.springBoneManager?.reset();
+  }
 
   // Called from the page loop before each render while the editor is open.
   function tick() {
@@ -277,15 +296,15 @@ export function createEditor(ctx) {
       let o = S.p0.ac != null && ac ? S.p0.out + (ac.currentTime - (ac.outputLatency || 0) - S.p0.ac) * 1000
         : S.p0.out + (performance.now() - S.p0.perf);
       if (o >= od) { o = od; pause(); }
-      const prevO = O(S.tv), t = Math.min(S.dur, T(o));
+      const prevO = S.o;
       // over a join: a smooth one blends the pose (the hat goes on); the others start the hat at rest (version 19)
       const jo = o > prevO ? joinsOf(S.edit).at(prevO, o) : null;
       if (jo && jo.style !== "smooth") stage.vrm.springBoneManager?.reset();
-      S.tv = t;
+      setO(o);
     }
-    S.pose.atOut(O(S.tv), joinsOf(S.edit));
-    applyScene(stage, sceneAt(S.edit, S.tv, stage));
-    const needs = videoNeeds(S.edit, S.tv);
+    S.pose.atOut(S.o, joinsOf(S.edit));
+    applyScene(stage, sceneOut(S.edit, S.o, stage));
+    const needs = videoNeeds(outView(S.edit, S.dur), S.o);
     releaseIdle(S.videos, needs);
     for (const n of needs) sourceFor(S.videos, n)?.want(n.ms); // the preview: the latest frame wins
     place();
@@ -295,7 +314,7 @@ export function createEditor(ctx) {
   // #ed-content is anchored with its right edge at the middle (the playhead) and moved right by tv*k: the item at t
   // sits t*k from the content's right edge, so the time under the playhead is always tv.
   function place() {
-    const o = O(S.tv), k = S.k;
+    const o = S.o, k = S.k;
     ui.content.style.transform = `translateX(${o * k}px)`;
     ui.time.textContent = `${fmtT(o)} / ${fmtT(outDur())}`;
     if (S.rangeEl && S.cutA != null) { // the part being marked for "🗑 מחק": from the start mark to the playhead
@@ -326,7 +345,7 @@ export function createEditor(ctx) {
     });
     // a block from take time t to tEnd, placed on the output (a block inside a cut part shrinks to a stub at the cut)
     const item = (row, id, t, tEnd, label, bg, fg, minW = 18) => {
-      const a = O(t), b = Math.max(a, O(tEnd));
+      const [a, b] = span(t, tEnd);
       const it = el("div", "it" + (S.sel === id ? " sel" : "") + (b - a < 1 && tEnd > t ? " gone" : ""), label);
       it.dataset.id = id;
       it.style.right = `${a * k}px`;
@@ -336,6 +355,29 @@ export function createEditor(ctx) {
       rows[row].append(it);
       return it;
     };
+    // version 21: the takes (sections of the recording, seq.js) in output order, the holds on them, and the handles
+    // of the selected block (drag an edge = shorter / longer)
+    const handles = (it, start = true) => {
+      for (const edge of start ? ["start", "end"] : ["end"]) { const h = el("div", "hdl " + edge); h.dataset.edge = edge; it.append(h); }
+    };
+    const Qs = Q();
+    Qs.sections.forEach((sec) => {
+      if (!sec.pieces.some((p) => p.kind === "play")) return;
+      const id = "take:" + sec.from, it = el("div", "it take" + (sec.n % 2 ? "" : " alt") + (S.sel === id ? " sel" : ""),
+        `🎬 ${sec.n} · ${secs(sec.o1 - sec.o0)}″`);
+      it.dataset.id = id;
+      it.style.right = `${sec.o0 * k}px`; it.style.width = `${Math.max(18, (sec.o1 - sec.o0) * k)}px`;
+      if (S.sel === id) handles(it);
+      rows[ROW.takes].append(it);
+      for (const p of sec.pieces) {
+        if (p.kind !== "hold") continue;
+        const hid = "hold:" + p.hold.id, h = el("div", "it hold" + (S.sel === hid ? " sel" : ""), "⏸");
+        h.dataset.id = hid;
+        h.style.right = `${p.o0 * k}px`; h.style.width = `${Math.max(12, (p.o1 - p.o0) * k)}px`;
+        if (S.sel === hid) handles(h, false);
+        rows[ROW.takes].append(h);
+      }
+    });
     const withThumb = (it, img) => {
       const u = img && S.thumbs.get(img);
       if (!u) return;
@@ -345,10 +387,10 @@ export function createEditor(ctx) {
     const pendMark = (it, mid) => { if (mid && pend.has(mid)) { it.classList.add("pending"); it.textContent = "⏳ " + it.textContent; } };
     // camera: the start view, then each key with its move
     const keys = [...edit.camera].sort((a, b) => a.t - b.t);
-    item(0, "cam0", 0, Math.min(keys[0]?.t ?? dur, 1500), "פתיחה: " + camName(edit.cam0), "#8f63c2", "#fff");
-    for (const key of keys) item(0, key.id, key.t, key.t + (key.move || 0), `${camName(key)}${key.move ? "" : " ✂"}`, "#C77DFF");
+    item(ROW.camera, "cam0", 0, Math.min(keys[0]?.t ?? dur, 1500), "פתיחה: " + camName(edit.cam0), "#8f63c2", "#fff");
+    for (const key of keys) item(ROW.camera, key.id, key.t, key.t + (key.move || 0), `${camName(key)}${key.move ? "" : " ✂"}`, "#C77DFF");
     // effects
-    for (const e of edit.effects) item(1, e.id, e.t, e.t + e.dur, EFFECTS[e.type]?.name + (e.dir && (e.type === "enter" || e.type === "exit") ? " " + DIRS[e.dir] : ""), "#FF8FCF");
+    for (const e of edit.effects) item(ROW.effects, e.id, e.t, e.t + e.dur, EFFECTS[e.type]?.name + (e.dir && (e.type === "enter" || e.type === "exit") ? " " + DIRS[e.dir] : ""), "#FF8FCF");
     // background: segments to the next change
     const bgs = [...edit.bg].sort((a, b) => a.t - b.t);
     const segs = [{ id: "bg0", t: 0, color: edit.bg0, grad: edit.bg0grad, img: edit.bg0img, vid: edit.bg0vid, layout: edit.bg0layout, vto: edit.bg0vto }, ...bgs];
@@ -358,14 +400,14 @@ export function createEditor(ctx) {
       const name = b.vid ? (S.videos.get(b.vid) ? "🎬 " + LAYOUTS[layoutOf(b)] + (b.vto != null ? " ✂" : "") : "⚠ וידאו חסר") : b.img ? "🖼 תמונה"
         : gr ? CATS[gr.cat].name + (gr.night ? " · לילה" : "")
         : COLORS.find((x) => x.color.toLowerCase() === b.color.toLowerCase())?.name || b.color;
-      const it = item(2, b.id, b.t, end, name, b.color, light(b.color) ? "#16101C" : "#FFF6EE");
+      const it = item(ROW.bg, b.id, b.t, end, name, b.color, light(b.color) ? "#16101C" : "#FFF6EE");
       withThumb(it, b.vid || b.img);
       pendMark(it, b.vid || b.img);
     });
     // images and pop-up videos (version 16)
     for (const m of edit.media) {
       const icon = m.vid ? "🎬" : "🖼";
-      const it = item(3, m.id, m.t, m.t + m.dur, m.layer === "back" ? icon + " מאחור" : icon, "#3DD9C9", "#16101C");
+      const it = item(ROW.media, m.id, m.t, m.t + m.dur, m.layer === "back" ? icon + " מאחור" : icon, "#3DD9C9", "#16101C");
       withThumb(it, m.vid || m.img);
       if (m.vid ? !S.videos.get(m.vid) : !S.bmp.get(m.img)) it.textContent = "⚠ חסרה";
       pendMark(it, m.vid || m.img);
@@ -373,12 +415,14 @@ export function createEditor(ctx) {
     // texts: the first line, on the text's own color (the box color for box / highlight)
     for (const x of edit.texts) {
       const c = x.color || TEXT_STYLES[x.style]?.color || "#FFF6EE";
-      item(4, x.id, x.t, x.t + x.dur, "T " + (String(x.text || "").split("\n")[0] || "…"), c, light(c) ? "#16101C" : "#FFF6EE");
+      item(ROW.text, x.id, x.t, x.t + x.dur, "T " + (String(x.text || "").split("\n")[0] || "…"), c, light(c) ? "#16101C" : "#FFF6EE");
     }
+    const selEl = S.sel && ["effects", "media", "text"].includes(kindOf(S.sel)) ? c.querySelector(`.it[data-id="${CSS.escape(S.sel)}"]`) : null;
+    if (selEl) handles(selEl);
     // subtitles (version 13): one block per page of words
-    for (const pg of S.pages) item(5, "sub:" + pg.i, pg.from, pg.show, pg.words.map((w) => w.w).join(" "), "#FFF6EE", "#16101C");
+    for (const pg of S.pages) item(ROW.subs, "sub:" + pg.i, pg.from, pg.show, pg.words.map((w) => w.w).join(" "), "#FFF6EE", "#16101C");
     // markers (version 13): a point with its note
-    for (const m of edit.markers) item(6, m.id, m.t, m.t, "📍 " + (String(m.note || "").split("\n")[0] || "…"), "#FFD23F", "#16101C", 64);
+    for (const m of edit.markers) item(ROW.markers, m.id, m.t, m.t, "📍 " + (String(m.note || "").split("\n")[0] || "…"), "#FFD23F", "#16101C", 64);
     // the music (version 16): one block under the whole video
     if (edit.music) {
       const tr = S.track?.id === edit.music.track ? S.track : null;
@@ -419,34 +463,234 @@ export function createEditor(ctx) {
   ui.zin.onclick = () => { if (S) { S.k = Math.min(0.3, S.k * 1.5); draw(); } };
   ui.zout.onclick = () => { if (S) { S.k = Math.max(0.006, S.k / 1.5); draw(); } };
 
-  // drag = scrub (or move the selected block); a tap selects the block under the finger
+  // drag = scrub (or move the selected block); a tap selects the block under the finger. Version 21: the edges of the
+  // selected block (.hdl) make it shorter / longer; a selected take is dragged to another place in the order.
   let drag = null;
   ui.tl.addEventListener("pointerdown", (e) => {
     if (!S || S.rendering) return;
-    const id = e.target.closest?.(".it")?.dataset.id ?? null;
-    const moving = id && id === S.sel && movable(id) ? find(id) : null;
-    drag = { x0: e.clientX, o0: O(S.tv), id, moving, ot0: moving ? O(moving.t) : 0, moved: false, before: moving ? snap() : null };
+    const id = e.target.closest?.(".it")?.dataset.id ?? null, edge = e.target.closest?.(".hdl")?.dataset.edge || null;
+    const sized = edge && id === S.sel ? id : null, take = !sized && id === S.sel && kindOf(id) === "take" ? id : null;
+    const moving = !sized && !take && id && id === S.sel && movable(id) ? find(id) : null;
+    drag = { x0: e.clientX, o0: S.o, id, moving, sized, edge, take, ot0: moving ? span(moving.t, moving.t)[0] : 0, moved: false,
+             before: moving || sized || take ? snap() : null };
+    if (sized) drag.ref = sizeRef(id);
     ui.tl.setPointerCapture(e.pointerId);
-    if (S.playing && !moving) pause();
+    if (S.playing && !moving && !sized && !take) pause();
   });
   ui.tl.addEventListener("pointermove", (e) => {
     if (!drag) return;
     const dx = e.clientX - drag.x0;
     if (!drag.moved && Math.abs(dx) < 6) return;
     drag.moved = true;
-    if (drag.moving) { // moved on the output: lands on the take time there (never inside a cut part)
-      drag.moving.t = Math.round(T(Math.min(outDur(), Math.max(0, drag.ot0 - dx / S.k))));
+    const dO = -dx / S.k; // later on the output (time runs right to left)
+    if (drag.sized) { resize(drag, dO); draw(); }
+    else if (drag.take) { reorder(drag, dO); draw(); }
+    else if (drag.moving) { // moved on the output: lands on the take time there (never inside a cut part)
+      drag.moving.t = Math.round(T(Math.min(outDur(), Math.max(0, drag.ot0 + dO))));
       draw();
-    } else seekOut(drag.o0 + dx / S.k);
+    } else seekOut(drag.o0 - dO);
   });
   const up = () => {
     if (!drag) return;
     const d = drag; drag = null;
-    if (d.moving && d.moved) { changed(d.before); sheet(); return; }
+    if ((d.moving || d.sized || d.take) && d.moved) { changed(d.before); sheet(); return; }
     if (!d.moved) select(d.id);
   };
   ui.tl.addEventListener("pointerup", up);
   ui.tl.addEventListener("pointercancel", up);
+
+  // ---- takes and holds (version 21, seq.js) ----------------------------------------------------------------------
+  // A take = a section of the recording (between pause points / thrown-away takes). Its block on the "טייקים" strip:
+  // drag it = another place in the order (edit.order), drag its edges = shorter (a cut at that end) or longer (the cut
+  // part comes back, and past the recorded end a hold: Eliran waits). A hold (edit.holds) has its own block on it.
+  const secOf = (id) => Q().byTake.find((x) => "take:" + x.from === id) || null;
+  const plays = (sec) => sec.pieces.filter((p) => p.kind === "play");
+  const firstKept = (sec) => plays(sec)[0]?.t0 ?? sec.from;
+  const lastKept = (sec) => plays(sec).at(-1)?.t1 ?? sec.from;
+  const holdAt = (t, end) => (S.edit.holds || []).find((h) => !!h.end === !!end && Math.abs(h.t - t) <= 1) || null;
+  const r100 = (ms) => Math.round(ms / 100) * 100;
+  // the take range [a, b) back in the video: the cuts over it are cut back (the thrown-away takes are not touched)
+  function keepRange(a, b) {
+    if (b - a < 1) return;
+    const out = [];
+    for (const c of S.edit.cuts) {
+      if (c.to <= a || c.from >= b) { out.push(c); continue; }
+      if (c.from < a) out.push({ ...c, to: a });
+      if (c.to > b) out.push({ ...c, id: c.from < a ? newId() : c.id, from: b });
+    }
+    S.edit.cuts = mergeCuts(out);
+  }
+  function cutRange(a, b) { if (b - a >= 1) S.edit.cuts = mergeCuts([...S.edit.cuts, { id: newId(), from: Math.round(a), to: Math.round(b) }]); }
+  // the take's first kept moment -> s (its start hold goes along)
+  function trimStart(sec, s) {
+    const f = firstKept(sec), h = holdAt(f, false);
+    if (s < f) keepRange(s, f); else if (s > f) cutRange(f, s);
+    if (h) h.t = Math.round(s);
+  }
+  // the take's kept end -> e (its end hold goes along)
+  function trimEnd(sec, e) {
+    const l = lastKept(sec), h = holdAt(l, true);
+    if (e > l) keepRange(l, e); else if (e < l) cutRange(e, l);
+    if (h) h.t = Math.round(e);
+  }
+  function setHold(t, end, dur) {
+    let h = holdAt(t, end);
+    if (dur < 100) { if (h) S.edit.holds = S.edit.holds.filter((x) => x !== h); return null; }
+    if (!h) { h = { id: newId(), t: Math.round(t), dur: 0, ...(end ? { end: true } : {}) }; (S.edit.holds ??= []).push(h); }
+    h.dur = Math.min(10000, r100(dur));
+    return h;
+  }
+  // What an edge drag starts from (the block as it was).
+  function sizeRef(id) {
+    const k = kindOf(id), it = find(id);
+    if (k === "take") return { sec: it.from };
+    if (k === "hold") return { dur: it.dur };
+    return { t: it.t, dur: it.dur, end: it.t + it.dur, o: span(it.t, it.t + it.dur) };
+  }
+  // An edge moved by dO ms of output (+ = later). Every move starts again from the edit as it was (drag.before).
+  function resize(d, dO) {
+    const k = kindOf(d.sized), b = JSON.parse(d.before);
+    if (k === "take") {
+      S.edit.cuts = b.cuts; S.edit.holds = b.holds || [];
+      const sec = Q().byTake.find((x) => x.from === d.ref.sec);
+      if (!sec) return;
+      // the edit as it was: its first / last kept moment, its holds at both ends, where the kept part plays
+      const f = firstKept(sec), l = lastKept(sec), MIN = 300, Q0 = Q();
+      const hs = holdAt(f, false)?.dur || 0, he = holdAt(l, true)?.dur || 0, c0 = sec.o0 + hs, c1 = sec.o1 - he;
+      const tAt = (o) => Q0.at(Math.min(c1 - 1, Math.max(c0, o))).t; // the take moment at output o (inside the kept part)
+      if (d.edge === "start") {
+        const grow = -dO; // earlier = longer
+        if (hs > 0 && hs + grow >= 100) setHold(f, false, hs + grow);   // a hold there: it changes first
+        else if (grow > 0) {                                            // the cut part comes back, then a hold
+          const s = Math.max(sec.from, f - grow), rest = grow - (f - s);
+          trimStart(sec, s);
+          if (rest >= 100) setHold(s, false, rest);
+        } else {
+          const shrink = -grow - hs, s = Math.min(l - MIN, tAt(c0 + shrink));
+          if (hs) setHold(f, false, 0);
+          trimStart(sec, Math.max(f, s));
+        }
+      } else {
+        const grow = dO;
+        if (he > 0 && he + grow >= 100) setHold(l, true, he + grow);
+        else if (grow > 0) {
+          const e = Math.min(sec.to, l + grow), rest = grow - (e - l);
+          trimEnd(sec, e);
+          if (rest >= 100) setHold(e, true, rest);
+        } else {
+          const shrink = -grow - he, e = Math.max(f + MIN, shrink > 0 ? tAt(c1 - shrink) : l);
+          if (he) setHold(l, true, 0);
+          trimEnd(sec, Math.min(l, e));
+        }
+      }
+      return;
+    }
+    if (k === "hold") {
+      const h = S.edit.holds.find((x) => "hold:" + x.id === d.sized);
+      if (h) h.dur = Math.max(100, Math.min(10000, r100(d.ref.dur + dO)));
+      return;
+    }
+    const it = find(d.sized), r = d.ref; // an effect, image or text: its start or end moves on the output
+    if (d.edge === "end") it.dur = Math.max(100, Math.round(T(Math.max(r.o[0], r.o[1] + dO)) - r.t));
+    else { const t = Math.round(T(Math.min(r.o[1] - 100, Math.max(0, r.o[0] + dO)))); it.t = Math.min(t, r.end - 100); it.dur = r.end - it.t; }
+  }
+  // The selected take dragged by dO ms: its place in the order among the takes that play.
+  function reorder(d, dO) {
+    const b = JSON.parse(d.before);
+    if (b.order) S.edit.order = b.order; else delete S.edit.order;
+    const all = [...Q().sections], me = all.find((x) => "take:" + x.from === d.take);
+    if (!me) return;
+    const c = (me.o0 + me.o1) / 2 + dO, rest = all.filter((x) => x !== me), vis = rest.filter((x) => plays(x).length);
+    const i = vis.filter((x) => (x.o0 + x.o1) / 2 < c).length;
+    if (i < vis.length) rest.splice(rest.indexOf(vis[i]), 0, me); else rest.splice(rest.indexOf(vis[vis.length - 1]) + 1, 0, me);
+    const order = rest.map((x) => x.from);
+    if (order.every((x, j) => j === 0 || x > order[j - 1])) delete S.edit.order; else S.edit.order = order;
+  }
+  // A take one step earlier / later (the panel's buttons).
+  function stepTake(sec, dir) {
+    const all = [...Q().sections], vis = all.filter((x) => plays(x).length), i = vis.indexOf(vis.find((x) => x.from === sec.from)), j = i + dir;
+    if (i < 0 || j < 0 || j >= vis.length) return;
+    const before = snap(), rest = all.filter((x) => x.from !== sec.from), me = all.find((x) => x.from === sec.from);
+    if (dir < 0) rest.splice(rest.indexOf(vis[j]), 0, me); else rest.splice(rest.indexOf(vis[j]) + 1, 0, me);
+    const order = rest.map((x) => x.from);
+    if (order.every((x, k) => k === 0 || x > order[k - 1])) delete S.edit.order; else S.edit.order = order;
+    changed(before); sheet();
+  }
+  function takePanel(sec, body) {
+    const len = sec.o1 - sec.o0, vis = Q().sections.filter((x) => plays(x).length), pos = vis.indexOf(sec);
+    const f = firstKept(sec), l = lastKept(sec), hs = holdAt(f, false), he = holdAt(l, true);
+    body.append(el("p", "ed-tip", "גוררים את הטייק כדי לשנות את הסדר. מושכים קצה כדי לקצר או להאריך; משיכה מעבר לסוף = אלירן מחכה בשקט."));
+    body.append(el("p", "ed-val", `${fmtT(len)} בסרטון · הוקלט ${fmtT(Math.min(sec.to, S.dur) - sec.from)}`));
+    body.append(buttons("", [
+      ["▶ נגן את הטייק", () => { seekOut(sec.o0, true); play(); }],
+      ["🎙 הקלט מחדש", () => redo(sec)],
+    ]));
+    if (vis.length > 1) body.append(buttons("מקום בסרטון", [
+      pos > 0 && ["→ להקדים", () => stepTake(sec, -1)],
+      pos < vis.length - 1 && ["להאחר ←", () => stepTake(sec, 1)],
+    ]));
+    body.append(buttons("אלירן מחכה", [
+      [he ? `⏸ בסוף: ${secs(he.dur)} ש׳` : "⏸ החזקה בסוף", () => { if (he) select("hold:" + he.id); else { const before = snap(), h = setHold(l, true, 1000); changed(before); select("hold:" + h.id); } }],
+      [hs ? `⏸ בהתחלה: ${secs(hs.dur)} ש׳` : "⏸ החזקה בהתחלה", () => { if (hs) select("hold:" + hs.id); else { const before = snap(), h = setHold(f, false, 1000); changed(before); select("hold:" + h.id); } }],
+    ]));
+    // a take recorded again ("🎙 הקלט מחדש"): the other version, one tap back
+    const other = S.edit.drops.find((x) => x.on !== false && x.redo != null && Math.abs(x.redo - sec.from) <= 1)
+      || S.edit.drops.find((x) => x.on !== false && x.redoOf != null && Math.abs(x.redoOf - sec.from) <= 1);
+    if (other) body.append(buttons("", [["⇄ החזר את הגרסה הקודמת", () => swapVersion(sec, other)]]));
+    const j = joinsOf(S.edit).list.find((x) => Math.abs(x.o - sec.o0) < 1);
+    if (j) joinRow(j, body);
+    if (S.edit.order?.length) body.append(buttons("", [["↺ הסדר המקורי של הטייקים", () => { const before = snap(); delete S.edit.order; changed(before); sheet(); }]]));
+  }
+  // The new version of a take and the old one change places (the old one plays where the new one played).
+  function swapVersion(sec, d) {
+    const before = snap(), oldFrom = d.from, oldTo = d.to, order = Q().sections.map((x) => (x.from === sec.from ? oldFrom : x.from === oldFrom ? sec.from : x.from));
+    d.on = false; delete d.redo; delete d.redoOf;
+    const nd = { id: newId(), from: sec.from, to: Math.min(sec.to, S.dur), on: true, redoOf: oldFrom };
+    S.edit.drops.push(nd);
+    S.edit.order = order;
+    // the things placed on the take go with it
+    moveItems(S.edit, sec.from, nd.to, oldFrom, oldTo);
+    changed(before); select("take:" + oldFrom);
+  }
+  function holdPanel(h, body) {
+    body.append(el("p", "ed-tip", "אלירן מחכה בתנוחה של הרגע הזה: נושם וממצמץ, הפה סגור, בלי קול. כותרות, תמונות, וידאו ומוזיקה ממשיכים."));
+    body.append(chips("משך", [[500, "0.5 ש׳"], [1000, "1 ש׳"], [1500, "1.5 ש׳"], [2000, "2 ש׳"], [3000, "3 ש׳"], [5000, "5 ש׳"]], h.dur, (v) => { h.dur = v; }));
+    const fine = el("div", "ed-field"), row = el("div", "chips"), val = el("span", "ed-val", secs(h.dur) + "″");
+    const step = (d) => { const before = snap(); h.dur = Math.max(100, Math.min(10000, r100(h.dur + d))); changed(before); sheet(); };
+    const minus = el("button", "", "−0.1"), plus = el("button", "", "+0.1");
+    minus.onclick = () => step(-100); plus.onclick = () => step(100);
+    row.append(minus, val, plus); fine.append(el("span", "ed-lbl2", "דיוק"), row); body.append(fine);
+  }
+  // "⏸ אלירן מחכה לה" in the panel of an image / text: a hold where it starts, so it comes in while he is quiet.
+  function waitFor(it) {
+    const t = isCut(S.edit, it.t) ? T(O(it.t)) : it.t, h = holdAt(t, false);
+    const entry = Math.max(800, Math.min(4000, r100(shownAt(it) - it.t + 1000)));
+    if (!h) return buttons("", [["⏸ אלירן מחכה לה", () => { const before = snap(), x = setHold(t, false, entry); changed(before); seekOut(span(t, t)[0], true); sheet(); x && flash(`אלירן מחכה ${secs(x.dur)} ש׳ בזמן שהיא נכנסת. אפשר לשנות כאן.`); }]]);
+    const wrap = el("div");
+    wrap.append(chips("⏸ אלירן מחכה", [[0, "לא"], [800, "0.8 ש׳"], [1500, "1.5 ש׳"], [2000, "2 ש׳"], [3000, "3 ש׳"], [h.dur, `${secs(h.dur)} ש׳`]]
+      .filter((x, i, a) => a.findIndex((y) => y[0] === x[0]) === i), h.dur, (v) => { if (v) h.dur = v; else S.edit.holds = S.edit.holds.filter((x) => x !== h); }));
+    return wrap;
+  }
+  // "⏸ החזק כאן": a hold at the playhead (in a hold: that hold).
+  function holdHere() {
+    pause();
+    if (S.at) { select("hold:" + S.at.hold); return; }
+    const t = Math.round(S.tv), before = snap(), h = setHold(t, false, holdAt(t, false)?.dur || 1000);
+    changed(before); seekOut(span(t, t)[0], true); select("hold:" + h.id);
+  }
+  // "🎙 הקלט מחדש": the page records the take again (app.js) and appends it to this performance file.
+  async function redo(sec) {
+    if (!ctx.rerecord) return;
+    pause();
+    // the ghost to line up with: Eliran (no background) at the take's start, as the recording screen shows it
+    seekOut(sec.o0 + 1, true); tick(); stage.renderer.render(stage.scene, stage.camera);
+    const ghost = document.createElement("canvas"); ghost.width = 720; ghost.height = 1280;
+    ghost.getContext("2d").drawImage(stage.renderer.domElement, 0, 0, 720, 1280);
+    const info = { from: sec.from, to: Math.min(sec.to, S.dur), n: sec.n, ghost };
+    const rec = S.rec;
+    await close();
+    ctx.rerecord(rec, info);
+  }
 
   // ---- items ---------------------------------------------------------------------------------------------------
   function find(id) {
@@ -463,19 +707,21 @@ export function createEditor(ctx) {
     });
     if (PANELS.includes(id)) return {}; // the "✂ חיתוך" / "💬 כתוביות" / "🎵 מוזיקה" / "📚 מדיה" panels (no item)
     if (String(id).startsWith("sub:")) return S.pages[Number(id.slice(4))] || null; // a page of subtitles
+    if (String(id).startsWith("take:")) return secOf(id); // version 21: a take (seq.js section)
+    if (String(id).startsWith("hold:")) return (e.holds || []).find((x) => x.id === id.slice(5)) || null;
     return e.camera.find((x) => x.id === id) || e.effects.find((x) => x.id === id) || e.bg.find((x) => x.id === id)
       || e.media.find((x) => x.id === id) || e.texts.find((x) => x.id === id) || e.cuts.find((x) => x.id === id)
       || e.markers.find((x) => x.id === id) || e.drops.find((x) => x.id === id)
       || (String(id).startsWith("join:") ? e.joins.find((x) => x.id === id.slice(5)) : null) || null;
   }
-  const FIXED_KINDS = ["cut", "page", "drop", "join"];
+  const FIXED_KINDS = ["cut", "page", "drop", "join", "take", "hold"];
   const movable = (id) => id !== "cam0" && id !== "bg0" && !PANELS.includes(id) && !FIXED_KINDS.includes(kindOf(id));
   const kindOf = (id) => (PANELS.includes(id) ? id : String(id).startsWith("sub:") ? "page"
     : id === "cam0" || S.edit.camera.some((x) => x.id === id) ? "camera"
     : S.edit.effects.some((x) => x.id === id) ? "effects" : S.edit.media.some((x) => x.id === id) ? "media"
     : S.edit.texts.some((x) => x.id === id) ? "text" : S.edit.cuts.some((x) => x.id === id) ? "cut"
     : S.edit.markers.some((x) => x.id === id) ? "marker" : S.edit.drops.some((x) => x.id === id) ? "drop"
-    : String(id).startsWith("join:") ? "join" : "bg");
+    : String(id).startsWith("join:") ? "join" : String(id).startsWith("take:") ? "take" : String(id).startsWith("hold:") ? "hold" : "bg");
   const onTop = (id) => !!id && (S.edit.media.some((x) => x.id === id) || S.edit.texts.some((x) => x.id === id));
   function select(id) {
     if (S) S.sel = id;
@@ -488,6 +734,8 @@ export function createEditor(ctx) {
       else if (k === "cut") seek(it.to, true);
       else if (k === "drop") seek(it.on === false ? it.from : it.to, true);
       else if (k === "join") seek(it.t, true);
+      else if (k === "take" && it && (S.o < it.o0 || S.o >= it.o1)) seekOut(it.o0, true);
+      else if (k === "hold" && it) { const p = Q().pieces.find((x) => x.hold === it); if (p && (S.o < p.o0 || S.o >= p.o1)) seekOut(p.o0, true); }
     }
     if (S && id !== "cuts") S.cutA = null;
     ui.sheet.hidden = !id;
@@ -499,6 +747,12 @@ export function createEditor(ctx) {
   ui.shDel.onclick = () => {
     const id = S.sel; if (!id || id === "cam0" || id === "bg0") return;
     const before = snap();
+    if (kindOf(id) === "take") { // the take out of the video: a cut over it ("✂" on the ruler puts it back)
+      const sec = find(id);
+      if (!sec || outDur() - (sec.o1 - sec.o0) < 500) { flash("אי אפשר להוציא את הטייק האחרון.", true); return; }
+      cutRange(sec.from, Math.min(sec.to, S.dur)); S.sel = null; changed(before); select(null); return;
+    }
+    if (kindOf(id) === "hold") { S.edit.holds = S.edit.holds.filter((x) => "hold:" + x.id !== id); S.sel = null; changed(before); select(null); return; }
     if (kindOf(id) === "page") { // the page's words go
       const refs = new Set(find(id)?.words.map((w) => w.ref));
       S.edit.subs.words = S.edit.subs.words.filter((w) => !refs.has(w));
@@ -515,7 +769,7 @@ export function createEditor(ctx) {
   };
 
   ui.addCam.onclick = () => {
-    const before = snap(), now = cameraAt(S.edit, S.tv, stage.shots);
+    const before = snap(), now = cameraAt(outView(S.edit, S.dur), S.o, stage.shots);
     // the new key starts as the other framing (the usual "now go close"), keeping nothing custom
     const cur = [...S.edit.camera].filter((x) => x.t <= S.tv).sort((a, b) => b.t - a.t)[0] || S.edit.cam0;
     const shot = cur.shot === "close" && !isCustom(cur) ? "body" : (now.dist > stage.shots.close.dist * 1.2 ? "close" : "body");
@@ -527,7 +781,7 @@ export function createEditor(ctx) {
     S.edit.effects.push(fx); changed(before); select(fx.id);
   };
   ui.addBg.onclick = () => {
-    const before = snap(), t = Math.round(S.tv), { cur: seg } = segAt(S.edit, t);
+    const before = snap(), t = Math.round(S.tv), seg = curSeg();
     let b;
     if (seg.vid) { // a change while a video plays: the same video goes on (to change the layout mid-video)
       b = { ...goOn(seg, t), layout: layoutOf(seg) === "full" ? "split" : "full" };
@@ -540,9 +794,15 @@ export function createEditor(ctx) {
     S.edit.bg.push(b); changed(before); select(b.id);
   };
 
+  // The background segment on screen at the playhead (version 21: on the output clock), as the edit's own object.
+  function curSeg() {
+    const c = segAt(outView(S.edit, S.dur), S.o).cur;
+    return c.src || (c.id === "bg0" ? segAt(S.edit, -1).cur : c);
+  }
   // A new background change at t that goes on with segment seg's video from where it is (same trim end, sound, window).
   function goOn(seg, t) {
-    const b = { id: newId(), t, color: seg.color, fade: 0, vid: seg.vid, vfrom: Math.round(videoTime(seg, t)), vto: seg.vto,
+    const v = outView(S.edit, S.dur), vs = v.bg.find((x) => x.id === seg.id) || segAt(v, -1).cur; // the video plays on the output clock (version 21)
+    const b = { id: newId(), t, color: seg.color, fade: 0, vid: seg.vid, vfrom: Math.round(videoTime(vs, S.o)), vto: seg.vto,
                 vend: seg.vend, layout: layoutOf(seg), fit: seg.fit, vol: seg.vol ?? VOL, vx: seg.vx, vy: seg.vy, vw: seg.vw,
                 lib: seg.lib, approved: seg.approved }; // the same clip goes on (a suggested one stays pending)
     for (const k of Object.keys(b)) if (b[k] === undefined) delete b[k];
@@ -583,8 +843,11 @@ export function createEditor(ctx) {
     if (!it) { select(null); return; }
     const kind = kindOf(id), body = ui.shBody, fixed = id === "cam0" || id === "bg0";
     body.replaceChildren();
-    ui.shDel.hidden = ui.shHere.hidden = fixed || ["cut", "drop", "join"].includes(kind) || PANELS.includes(kind);
-    const at = fixed ? "בפתיחה" : fmtT(O(it.t ?? it.from ?? 0)); // output time
+    ui.shDel.hidden = ui.shHere.hidden = fixed || ["cut", "drop", "join", "take", "hold"].includes(kind) || PANELS.includes(kind);
+    if (kind === "take" || kind === "hold") ui.shDel.hidden = false;
+    const at = fixed ? "בפתיחה" : kind === "take" ? fmtT(it.o0) : kind === "hold" ? fmtT(Q().pieces.find((x) => x.hold === it)?.o0 ?? 0) : fmtT(O(it.t ?? it.from ?? 0)); // output time
+    if (kind === "take") { ui.shTitle.textContent = `🎬 טייק ${it.n} · ${at}`; takePanel(it, body); return; }
+    if (kind === "hold") { ui.shTitle.textContent = `⏸ אלירן מחכה · ${at}`; holdPanel(it, body); return; }
     if (kind === "cuts") { ui.shTitle.textContent = "✂ חיתוך ההקלטה"; cutsPanel(body); return; }
     if (kind === "cut") { ui.shTitle.textContent = `✂ קטע שנמחק · ${at}`; cutPanel(it, body); return; }
     if (kind === "drop") { ui.shTitle.textContent = `🎬 ${it.on === false ? "טייק שהוחזר" : "טייק שהוסר"} · ${at}`; dropPanel(it, body); return; }
@@ -638,10 +901,11 @@ export function createEditor(ctx) {
         chips("סגנון", [["plain", "רגיל"], ["sticker", "סטיקר"]], it.style, (v) => { it.style = v; }),
         chips("שכבה", [["front", "לפני אלירן"], ["back", "מאחורי אלירן"]], it.layer === "back" ? "back" : "front", (v) => { it.layer = v; }),
         el("p", "ed-tip", `אפשר גם לגרור את ${it.vid ? "הווידאו" : "התמונה"} על המסך, ולצבוט בשתי אצבעות כדי לשנות את הגודל.`),
+        waitFor(it),
       );
     } else if (kind === "text") {
       ui.shTitle.textContent = `טקסט · ${at}`;
-      body.append(...textFields(it));
+      body.append(...textFields(it), waitFor(it));
     } else {
       ui.shTitle.textContent = `רקע · ${at}`;
       body.append(videoField(it));
@@ -846,6 +1110,7 @@ export function createEditor(ctx) {
     ui.shBody.querySelector("textarea")?.focus();
   };
   ui.addCut.onclick = () => { if (S && !S.rendering) { pause(); select("cuts"); } };
+  ui.addHold.onclick = () => { if (S && !S.rendering) holdHere(); }; // version 21
   ui.addSubs.onclick = () => { if (S && !S.rendering) { pause(); select("subs"); } };
   function markerPanel(it, body) {
     const wrap = el("div", "ed-field"), ta = el("textarea", "ed-text");
@@ -1005,7 +1270,7 @@ export function createEditor(ctx) {
   };
   // the pending clip on screen now (the preview shows a badge on it)
   function pendingShown() {
-    const { cur } = segAt(S.edit, S.tv);
+    const cur = curSeg();
     if (cur.approved === false && (cur.vid || cur.img)) return true;
     return S.edit.media.some((m) => m.approved === false && S.tv >= m.t && S.tv <= m.t + m.dur);
   }
@@ -1177,7 +1442,9 @@ export function createEditor(ctx) {
     else out.push(el("p", "ed-tip", "גוררים את חלון הווידאו על המסך, וצובטים בשתי אצבעות כדי לשנות את הגודל."));
     // the trim (version 9): where in the video the clip starts and ends; the slider moves the playhead to that frame
     const max = Math.max(100, Math.floor(src.ms / 100) * 100), seg = segAt(S.edit, it.t), segEnd = seg.end === Infinity ? S.dur : seg.end;
-    const show = (v) => { if (!S.playing) seek(Math.min(segEnd, Math.max(it.t, it.t + v - (it.vfrom || 0))), true); };
+    // the video plays on the output clock (version 21): the segment's start and end where they play
+    const oa = span(it.t, it.t)[0], ob = segEnd >= S.dur ? outDur() : span(segEnd, segEnd)[0];
+    const show = (v) => { if (!S.playing) seekOut(Math.min(ob, Math.max(oa, oa + v - (it.vfrom || 0))), true); };
     const from = slider("מאיפה בווידאו", 0, max, 100, it.vfrom || 0, (v) => {
       it.vfrom = Math.min(v, (it.vto ?? max) - 100); show(it.vfrom);
     }, null, (v) => fmtT(Math.min(v, (it.vto ?? max) - 100)));
@@ -1187,7 +1454,7 @@ export function createEditor(ctx) {
     }, null, (v) => (v >= max ? "עד הסוף" : fmtT(Math.max(v, (it.vfrom || 0) + 100))));
     for (const w of [from, to]) w.querySelector("input").addEventListener("change", () => S && sheet());
     out.push(from, to);
-    const clip = clipEnd(it, src.ms) - (it.vfrom || 0), room = segEnd - it.t;
+    const clip = clipEnd(it, src.ms) - (it.vfrom || 0), room = ob - oa;
     const secs = (ms) => (ms / 1000).toFixed(1);
     out.push(el("p", "ed-tip", `אורך הקטע מהווידאו: ${secs(clip)} ש׳` + (clip < room - 50 ? `, והקטע ברצועה ארוך יותר (${secs(room)} ש׳).` : ".")));
     if (clip < room - 50) out.push(chips("כשהקטע נגמר", [["freeze", "התמונה האחרונה נשארת"], ["hide", "הווידאו נעלם"]],
@@ -1196,7 +1463,7 @@ export function createEditor(ctx) {
     const cutRow = el("div", "ed-field"), cutChips = el("div", "chips"), cut = el("button", "", "✂ חתוך כאן");
     cut.onclick = () => { // the playhead can move after the panel opened, so it is checked on the tap
       pause();
-      const t = Math.round(S.tv), now = segAt(S.edit, t).cur;
+      const t = Math.round(S.tv), now = curSeg();
       if (now.id !== it.id || t <= it.t + 100 || t >= segEnd - 100) { ctx.say("קודם להזיז את הסמן לנקודה בתוך הקטע הזה, ואז ✂.", true); return; }
       const before = snap(), b = goOn(it, t);
       S.edit.bg.push(b); changed(before); select(b.id);
@@ -1511,7 +1778,7 @@ export function createEditor(ctx) {
     if (!S || S.rendering) return;
     g2 ??= ui.comp.getContext("2d", { alpha: false });
     const sel = S.sel && (onTop(S.sel) || kindOf(S.sel) === "bg") ? S.sel : null;
-    composite(g2, ui.comp.width, ui.comp.height, S.edit, S.tv, stage.renderer.domElement, S.bmp, { sel, pages: S.pages }, S.videos);
+    composite(g2, ui.comp.width, ui.comp.height, outView(S.edit, S.dur), S.o, stage.renderer.domElement, S.bmp, { sel, pages: S.pages, subT: S.tv }, S.videos);
     if (pendingShown()) { // a suggested clip is on screen: it is not in the video until approved
       const w = ui.comp.width;
       g2.save();
@@ -1534,9 +1801,10 @@ export function createEditor(ctx) {
       const r = ui.comp.getBoundingClientRect();
       const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
       // an image first, then the corner video (version 8); else the selected one of them goes on moving
-      const hitM = hitImage(S.edit, S.tv, fx, fy, S.bmp, S.videos), hitV = !hitM && hitVideo(S.edit, S.tv, fx, fy, S.videos);
+      const view = outView(S.edit, S.dur), hit = hitImage(view, S.o, fx, fy, S.bmp, S.videos), hitM = hit?.src || hit;
+      const hitV = !hitM && hitVideo(view, S.o, fx, fy, S.videos);
       const selM = S.edit.media.find((x) => x.id === S.sel) || S.edit.texts.find((x) => x.id === S.sel);
-      const selV = !selM && S.sel && kindOf(S.sel) === "bg" && segAt(S.edit, S.tv).cur.id === S.sel && layoutOf(find(S.sel)) === "corner";
+      const selV = !selM && S.sel && kindOf(S.sel) === "bg" && curSeg().id === S.sel && layoutOf(find(S.sel)) === "corner";
       let m = null, keys = null;
       if (hitM || (!hitV && selM)) { m = hitM || selM; keys = ["x", "y", m.text != null ? "size" : "w"]; }
       else if (hitV || selV) {
@@ -1717,8 +1985,8 @@ export function createEditor(ctx) {
   const cmd = {
     toggle: () => ui.play.onclick(),
     jump: (o) => S && jump(o),
-    nudge: (ms) => S && jump(Math.max(0, O(S.tv) + ms)),
-    scroll(px) { if (S) { pause(); seekOut(O(S.tv) + px / S.k); place(); } },
+    nudge: (ms) => S && jump(Math.max(0, S.o + ms)),
+    scroll(px) { if (S) { pause(); seekOut(S.o + px / S.k); place(); } },
     zoom(f) { if (S) { S.k = Math.min(0.3, Math.max(0.006, S.k * f)); draw(); } },
     undo: () => ui.undo.onclick(),
     // S marks where a cut starts, S again removes from there to the playhead
@@ -1733,7 +2001,7 @@ export function createEditor(ctx) {
     del() {
       if (!S) return;
       if (S.cutA != null) { pause(); addCut(S.cutA, S.tv); return; }
-      if (S.sel && S.sel !== "cam0" && S.sel !== "bg0" && !PANELS.includes(S.sel) && !FIXED_KINDS.includes(kindOf(S.sel))) ui.shDel.onclick();
+      if (S.sel && S.sel !== "cam0" && S.sel !== "bg0" && !PANELS.includes(S.sel) && (!FIXED_KINDS.includes(kindOf(S.sel)) || ["take", "hold"].includes(kindOf(S.sel)))) ui.shDel.onclick();
     },
     escape() {
       if (!S) return;
@@ -1742,6 +2010,10 @@ export function createEditor(ctx) {
     drop,
   };
 
-  const api = { cmd, open, close, tick, drawn, bodyChanged, voiceChanged, flushSave, get active() { return !!S; }, get rendering() { return !!S?.rendering; }, get state() { return S; } };
+  // version 21: after "🎙 הקלט מחדש" the page reopens the take on its new version
+  // the take that starts at take time t (within 1 ms: the edit keeps whole ms)
+  const selectTake = (t) => { const sec = S && Q().byTake.find((x) => Math.abs(x.from - t) <= 1); if (sec) select("take:" + sec.from); };
+  const jumpTo = (o) => { if (S) { pause(); seekOut(o, true); place(); } }; // the playhead to output time o (tests)
+  const api = { cmd, open, close, tick, drawn, selectTake, jumpTo, bodyChanged, voiceChanged, flushSave, get active() { return !!S; }, get rendering() { return !!S?.rendering; }, get state() { return S; } };
   return api;
 }

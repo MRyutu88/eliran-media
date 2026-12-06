@@ -83,10 +83,25 @@
 //              before the join and enters from the other after it; dir "lr" = exits left, enters from the right, "rl"
 //              the other way; slow = 600 ms instead of 350), "cut" (a plain cut, as before version 19).
 //     joinStyle: the style of every join without its own `join` (absent = "smooth").
+//     Since page version 21 (optional fields; takes on the timeline, holds, re-recording; seq.js):
+//     takeMs:  the take's length (ms), kept by the editor (needed to play the takes in another order).
+//     holds:   [{id, t, dur, end?}]  the output holds still on take time t for dur ms (0 < dur <= 10000): Eliran stays in
+//              that pose (breathing, blinking, mouth closed), the voice is silent, everything on the output clock goes
+//              on. Placed before the moment t, or with end: true right after the part that ends at t (a take
+//              stretched past its end). Something placed at t starts with the hold; something that covers t lasts
+//              through it.
+//     order:   [take time, ...]  the takes (sections: the take cut at its pause points and drops) in output order, by
+//              their starts; absent = take order. A take missing from the list plays after the one before it.
+//     On a drop, redo: the start of the take that was recorded again in its place ("🎙 הקלט מחדש"; the new take is
+//              appended to the performance file, after the old end).
+//     Since version 21 the scene (camera, effects, background, images, texts) runs on the OUTPUT clock: an item
+//     placed at take time t starts where t plays (seq.js outView), so a clip over a cut part goes on instead of
+//     jumping, and a reordered take takes its things along.
 // A new optional field = same version; a changed meaning = a new version (readers refuse newer versions).
-import { BG } from "./avatar.js?v=20";
-import { joinsOf } from "./joins.js?v=20";
-import { DEFAULT_CAT, gradColor } from "./look.js?v=20";
+import { BG } from "./avatar.js?v=21";
+import { joinsOf } from "./joins.js?v=21";
+import { DEFAULT_CAT, gradColor } from "./look.js?v=21";
+import { seqOf, outView, normCuts, allCuts } from "./seq.js?v=21";
 
 export const EDIT_VERSION = 2;
 export const SUB_STYLE = { font: "secular", color: "#FFFDF6", hot: "#FFD23F", size: 0.075, y: 0.52, words: 4 };
@@ -112,7 +127,8 @@ export function newEdit(take) {
   const shot = take?.header?.settings?.framing === "close" ? "close" : "body";
   return { format: "eliran-edit", version: EDIT_VERSION, updated: Date.now(),
            cam0: { shot, zoom: 1, panX: 0, panY: 0 }, camera: [], effects: [], bg0: gradColor(DEFAULT_CAT), bg0grad: DEFAULT_CAT, bg: [], media: [], texts: [],
-           cuts: [], markers: [], subs: null, music: null, sources: [], drops: [], joins: [] };
+           cuts: [], markers: [], subs: null, music: null, sources: [], drops: [], joins: [], holds: [],
+           ...(take?.header?.durationMs ? { takeMs: Math.round(take.header.durationMs) } : {}) };
 }
 // A take recorded in segments (version 19): its pause points and thrown-away takes from the performance file's header
 // into the edit, once (an edit that already has them is left alone). -> true if something was added.
@@ -122,6 +138,30 @@ export function seedEdit(e, header) {
   e.joins = segs.slice(1).map((s, i) => ({ id: "p" + (i + 1), t: Math.round(s.from) }));
   e.drops = drops.map((d, i) => ({ id: "d" + (i + 1), from: Math.round(d.from), to: Math.round(d.to), on: true }));
   return true;
+}
+// Version 21: items placed in take range [a, b) move to start at c (clamped before cEnd): a take recorded again.
+export function moveItems(e, a, b, c, cEnd) {
+  const mv = (x) => { if (x.t >= a - 0.5 && x.t < b) x.t = Math.round(Math.max(c, Math.min(cEnd - 100, c + (x.t - a)))); };
+  for (const k of ["camera", "effects", "bg", "media", "texts", "markers", "holds"]) (e[k] || []).forEach(mv);
+}
+// Version 21, "🎙 הקלט מחדש": take info {from, to} was recorded again and appended at take time `at` (take.js
+// appendTake; bHeader = the new recording's header). The old take is set aside as a drop (redo = where the new one
+// starts; one tap brings it back), the new one plays in its place, and what was placed on the old one moves to it.
+export function redoEdit(e, info, at, bHeader) {
+  const D = at + bHeader.durationMs;
+  e.takeMs = Math.round(D);
+  const order = seqOf(e).sections.map((x) => x.from);
+  e.joins ??= []; e.drops ??= [];
+  const segs = bHeader.segments || [{ from: 0, to: bHeader.durationMs }];
+  for (const g of segs) e.joins.push({ id: newId(), t: Math.round(at + g.from) }); // the new take's start and its own pause points
+  for (const d of bHeader.drops || []) e.drops.push({ id: newId(), from: Math.round(at + d.from), to: Math.round(at + d.to), on: true });
+  const old = e.drops.find((d) => Math.abs(d.from - info.from) <= 1 && Math.abs(d.to - info.to) <= 1);
+  if (old) { old.on = true; old.redo = Math.round(at); delete old.redoOf; }
+  else e.drops.push({ id: newId(), from: Math.round(info.from), to: Math.round(info.to), on: true, redo: Math.round(at) });
+  const news = segs.map((g) => Math.round(at + g.from));
+  e.order = order.flatMap((x) => (Math.abs(x - info.from) <= 1 ? news : [x]));
+  moveItems(e, info.from, info.to, at, D);
+  return e;
 }
 // A stored or received edit -> the current version (missing lists filled in), null if it is not an edit.
 export function checkEdit(e) {
@@ -139,6 +179,7 @@ export function checkEdit(e) {
   e.sources ??= [];
   e.drops ??= [];
   e.joins ??= [];
+  e.holds ??= [];
   e.version = EDIT_VERSION; // a version 1 edit has no cuts, so it means the same as version 2
   return e;
 }
@@ -180,6 +221,10 @@ export function validateEdit(e) {
     if (!num(m.dur) || m.dur <= 0) bad.push(`media[${i}].dur missing`);
     if (m.vto !== undefined && !(num(m.vto) && m.vto > (m.vfrom || 0))) bad.push(`media[${i}].vto must be after vfrom`);
   });
+  list("holds").forEach((h, i) => {
+    if (!num(h?.t) || h.t < 0 || !num(h?.dur) || h.dur <= 0 || h.dur > 10000) bad.push(`holds[${i}] needs t >= 0 and 0 < dur <= 10000`);
+  });
+  if (e.order !== undefined && !(Array.isArray(e.order) && e.order.every(num))) bad.push("order must be a list of take times");
   list("sources").forEach((s, i) => { if (typeof s?.url !== "string" || !s.url) bad.push(`sources[${i}].url missing`); });
   for (const c of libClips(e)) {
     if (c.approved !== undefined && typeof c.approved !== "boolean") bad.push(`${c.where}.approved must be true/false`);
@@ -189,36 +234,14 @@ export function validateEdit(e) {
 }
 
 // ---- cuts: output time <-> take time --------------------------------------------------------------------------
-// The cuts sorted, overlaps and touching ranges merged, empty ones dropped.
-export function normCuts(cuts) {
-  const out = [];
-  for (const c of [...(cuts || [])].filter((c) => c.to > c.from).sort((a, b) => a.from - b.from)) {
-    const last = out[out.length - 1];
-    if (last && c.from <= last.to) last.to = Math.max(last.to, c.to);
-    else out.push({ from: Math.max(0, c.from), to: c.to });
-  }
-  return out;
-}
-// Everything left out of the output: the cuts and the thrown-away takes (version 19) that are still out.
-export const allCuts = (edit) => [...(edit.cuts || []), ...(edit.drops || []).filter((d) => d.on !== false)];
-// Output time (ms into the video people see) -> take time. At a cut point the output shows what comes after the cut.
-export function outToTake(edit, t) {
-  let take = t;
-  for (const c of normCuts(allCuts(edit))) {
-    if (c.from <= take) take += c.to - c.from;
-    else break;
-  }
-  return take;
-}
+// Since page version 21 the output is a sequence (seq.js): the takes in their order, minus the cuts, with the holds.
+// normCuts / allCuts live there (re-exported here).
+export { normCuts, allCuts };
+// Output time (ms into the video people see) -> take time. At a cut point the output shows what comes after the cut;
+// in a hold, the held moment.
+export const outToTake = (edit, o) => seqOf(edit).at(o).t;
 // Take time -> output time; a take time inside a cut maps to the cut point (where the output jumps over it).
-export function takeToOut(edit, t) {
-  let removed = 0;
-  for (const c of normCuts(allCuts(edit))) {
-    if (t >= c.to) removed += c.to - c.from;
-    else { if (t > c.from) removed += t - c.from; break; }
-  }
-  return t - removed;
-}
+export const takeToOut = (edit, t) => seqOf(edit).takeToOut(t);
 // The edit's cuts kept tidy (the editor stores them this way): sorted, overlapping or touching ones merged into one
 // with the first one's id, `auto` only when every merged cut was a silence (so "↺ החזר שתיקות" never undoes a cut of
 // the user's), empty ones dropped. -> a new list.
@@ -240,20 +263,10 @@ export function mergeCuts(cuts) {
   return out;
 }
 export const isCut = (edit, t) => normCuts(allCuts(edit)).some((c) => t >= c.from && t < c.to);
-// The output's length for a take of `takeDur` ms.
-export const outLength = (edit, takeDur) => takeToOut(edit, takeDur);
-// The kept take ranges [{from, to}] (what the output plays, in order).
-export function keptRanges(edit, takeDur) {
-  const kept = [];
-  let at = 0;
-  for (const c of normCuts(allCuts(edit))) {
-    if (c.from >= takeDur) break;
-    if (c.from > at) kept.push({ from: at, to: c.from });
-    at = Math.max(at, c.to);
-  }
-  if (at < takeDur) kept.push({ from: at, to: takeDur });
-  return kept;
-}
+// The output's length for a take of `takeDur` ms (the holds in it).
+export const outLength = (edit, takeDur) => seqOf(edit, takeDur).outLen;
+// The kept take ranges [{from, to}] in output order (what the voice plays; a hold splits nothing here).
+export const keptRanges = (edit, takeDur) => seqOf(edit, takeDur).kept.map((r) => ({ from: r.from, to: r.to }));
 
 // ---- library clips and approval ----------------------------------------------------------------------------------
 // Every clip slot that can hold a library clip: {where, lib, approved, item} (item = the object holding the flags;
@@ -416,13 +429,16 @@ export function backgroundAt(edit, t) {
   return cur;
 }
 
-// Everything at time t, for the stage: the view (with the punch zoom), the model placement, the background.
-// The joins (version 19) add the flipped shot of "angle" and the exits/entries of "swap".
-export function sceneAt(edit, t, stage) {
-  const J = joinsOf(edit);
-  const v = cameraAt(edit, t, stage.shots, J.flipAt(t)), { fx, zoom } = effectsAt(edit, t, stage.size, stage.shots, J.fx);
-  return { view: { ...v, dist: v.dist / zoom }, fx, bg: backgroundAt(edit, t) };
+// Everything at OUTPUT time o, for the stage: the view (with the punch zoom), the model placement, the background.
+// Since version 21 on the output clock (seq.js outView). The joins (version 19) add the flipped shot of "angle" and
+// the exits/entries of "swap".
+export function sceneOut(edit, o, stage) {
+  const J = joinsOf(edit), v0 = outView(edit);
+  const v = cameraAt(v0, o, stage.shots, J.flipAt(o)), { fx, zoom } = effectsAt(v0, o, stage.size, stage.shots, J.fx);
+  return { view: { ...v, dist: v.dist / zoom }, fx, bg: backgroundAt(v0, o) };
 }
+// The same at take time t (where t plays).
+export const sceneAt = (edit, t, stage) => sceneOut(edit, takeToOut(edit, t), stage);
 // The background is not set on the stage: the editor and the render clear it to transparent and draw the background
 // (color or image) and the images as 2D layers around Eliran (layers.js composite).
 export function applyScene(stage, sc) {
