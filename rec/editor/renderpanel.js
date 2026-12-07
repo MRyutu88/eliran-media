@@ -1,7 +1,7 @@
 // The editor (editor.js), the render sheet and the offline render.
 // Moved out of the one createEditor closure in version 28 (upgrade plan, session 4); E = the editor's shared
 // context (editor.js): E.S the open editor, E.ui, E.ctx, and every module's functions.
-import { setClipApproval } from "../edit.js";
+import { setClipApproval, withGrads } from "../edit.js";
 import { track } from "../seq.js";
 import { renderTake, support, SIZES } from "../render.js";
 import { $, fmtT, el, secs } from "./util.js";
@@ -116,7 +116,7 @@ export function install(E) {
       await ctx.storeTake(rec);
       // the draft is now exported (until it changes again): the takes list moves it out of "טיוטות"
       src.exported = E.S.edit.updated || at;
-      src.edit = structuredClone(E.S.edit);
+      src.edit = withGrads(structuredClone(E.S.edit));
       await ctx.putTake(src).catch((e) => console.warn("mark exported", e));
       ui.rSheet.hidden = true;
       ctx.openResult(rec);

@@ -31,6 +31,7 @@
 //   - the motion presets (version 22): presets.json in the repo = body.js sharedPresets(); every sync merges it with this
 //     browser's (mergePresets: per name the newest change or deletion wins) and pushes the result when it differs.
 //     A change here pushes 1.5 s later (presetsChanged); opening "🕺 תנועה" re-reads at most every 20 s (refreshPresets).
+//   - the shared gradients (session 7): shared/gradients.json = grads.js sharedGrads(), merged per id (mergeGrads)
 //   - the title presets (version 23): titles.json = titles.js sharedTitles(), the same way (mergeTitles); opening
 //     "⭐ כותרות" in the editor re-reads.
 //   - the asset library (session 6, assets.js): assets/index.json + assets/<file>; every sync merges the index with this
@@ -46,6 +47,7 @@ import { libClips } from "./edit.js";
 import { desk } from "./desk.js";
 import { mergePresets, sharedPresets, samePresets, checkPresets } from "./body.js";
 import { mergeTitles, sharedTitles, sameTitles, checkTitles } from "./titles.js";
+import { mergeGrads, sharedGrads, sameGrads, checkGrads, GRADS_PATH } from "./grads.js";
 import { checkIndex, mergeAssets, sameIndex } from "./assets.js";
 
 const CFG_KEY = "eliran-studio", STATE_KEY = "eliran-studio-state";
@@ -183,7 +185,7 @@ export function createStudio(ctx) {
     sync: document.getElementById("st-sync"), close: document.getElementById("st-close"), btn: document.getElementById("studio-btn") };
   let cfg = loadCfg(), api = cfg.token ? makeApi(cfg) : null, state = loadState();
   const emptyRemote = () => ({ head: null, tree: null, requests: [], media: {}, projects: [], received: new Set(), transcripts: new Map(),
-    edits: new Map(), clouds: new Set(), wants: new Set(), config: {}, music: [], presets: null, titles: null, assets: null, at: 0 });
+    edits: new Map(), clouds: new Set(), wants: new Set(), config: {}, music: [], presets: null, titles: null, grads: null, assets: null, at: 0 });
   let remote = emptyRemote();
   let clips = new Map(); // lib -> local clip record (without the blob)
   let sending = null, busy = false, inflight = null, timer = null, lastErr = "", progress = null, viewing = null, viewUrl = null;
@@ -216,7 +218,7 @@ export function createStudio(ctx) {
         const tree = await api.tree(head);
         const requests = [], media = {}, projects = [], received = new Set(), transcripts = new Map();
         const edits = new Map(), clouds = new Set(), wants = new Set(), mine = new Set(Object.values(state.sent).map((s) => s.req));
-        let config = {}, music = [], presets = null, titles = null, assets = null;
+        let config = {}, music = [], presets = null, titles = null, grads = null, assets = null;
         for (const [p, e] of Object.entries(tree)) {
           let m;
           if (/^requests\/[\w.-]+\.json$/.test(p)) requests.push(await readJson(e.sha));
@@ -230,16 +232,18 @@ export function createStudio(ctx) {
           else if (p === "config.json") config = (await readJson(e.sha)) || {};
           else if (p === "presets.json") presets = e.sha;
           else if (p === "titles.json") titles = e.sha;
+          else if (p === GRADS_PATH) grads = e.sha;
           else if (p === "assets/index.json") assets = e.sha;
           else if (p === "music/library.json") music = ((await readJson(e.sha))?.tracks || []).filter((x) => x?.id && x?.file);
         }
         requests.sort((a, b) => (b.at || 0) - (a.at || 0));
         projects.sort((a, b) => (b.updated || 0) - (a.updated || 0));
-        remote = { head: head.commit, tree, requests, media, projects, received, transcripts, edits, clouds, wants, config, music, presets, titles, assets, at: Date.now() };
+        remote = { head: head.commit, tree, requests, media, projects, received, transcripts, edits, clouds, wants, config, music, presets, titles, grads, assets, at: Date.now() };
       } else remote.at = Date.now();
       lastErr = "";
       await syncPresets();
       await syncTitles();
+      await syncGrads();
       await syncAssets();
       await loadClips();
       // the transcripts of this phone's sent takes go onto the takes (once; a newer one replaces it)
@@ -280,6 +284,16 @@ export function createStudio(ctx) {
     const out = sharedTitles(merged);
     if (theirs ? JSON.stringify(sharedTitles(checkTitles(theirs))) === JSON.stringify(out) : !out.list.length && !out.deleted.length) return;
     await putJson("titles.json", out, `title presets from ${desk() ? "the PC" : "the phone"} (${out.list.length})`);
+  }
+  // the shared gradients (session 7, grads.js): the same, as shared/gradients.json (the PC copies it to brand/gradients.json)
+  async function syncGrads() {
+    if (!ctx.grads) return;
+    const theirs = remote.grads ? await readJson(remote.grads) : null;
+    const mine = ctx.grads.get(), merged = mergeGrads(mine, theirs);
+    if (!sameGrads(merged, mine)) ctx.grads.set(merged);
+    const out = sharedGrads(merged);
+    if (theirs ? JSON.stringify(sharedGrads(checkGrads(theirs))) === JSON.stringify(out) : !out.list.length && !out.deleted.length) return;
+    await putJson(GRADS_PATH, out, `gradients from ${desk() ? "the PC" : "the phone"} (${out.list.length})`);
   }
   // the asset library (session 6, assets.js): the same merge, plus the files
   async function syncAssets() {

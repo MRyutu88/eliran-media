@@ -4,7 +4,7 @@
 import { readTake, PoseTrack } from "../take.js";
 import { FaceRig } from "../mapping.js";
 import { BG } from "../avatar.js";
-import { newEdit, checkEdit, sceneOut, applyScene, takeToOut, outToTake, outLength, seedEdit } from "../edit.js";
+import { newEdit, checkEdit, withGrads, sceneOut, applyScene, takeToOut, outToTake, outLength, seedEdit } from "../edit.js";
 import { seqOf, outView, track, bump, inFrame } from "../seq.js";
 import { joinsOf } from "../joins.js";
 import { subPages } from "../subs.js";
@@ -209,7 +209,7 @@ export function install(E) {
   function flushSave() {
     if (!E.S || saveTimer === null) return Promise.resolve();
     clearTimeout(saveTimer); saveTimer = null;
-    E.S.rec.edit = structuredClone(E.S.edit);
+    E.S.rec.edit = withGrads(structuredClone(E.S.edit));
     showSaved("saving");
     const s0 = E.S;
     return ctx.putTake(E.S.rec).then(() => { if (E.S === s0) showSaved("saved"); return true; })

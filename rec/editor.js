@@ -81,8 +81,9 @@ export function createEditor(ctx) {
   const tick = (...a) => E.tick(...a);
   const titlesSynced = (...a) => E.titlesSynced(...a);
   const assetsSynced = (...a) => E.assetsSynced(...a);
+  const gradsSynced = (...a) => E.gradsSynced?.(...a);
   const voiceChanged = (...a) => E.voiceChanged(...a);
-  const api = { cmd, open, close, tick, drawn, selectTake, jumpTo, bodyChanged, voiceChanged, flushSave, titlesSynced, assetsSynced, get active() { return !!E.S; }, get rendering() { return !!E.S?.rendering; }, get state() { return E.S; } };
+  const api = { cmd, open, close, tick, drawn, selectTake, jumpTo, bodyChanged, voiceChanged, flushSave, titlesSynced, assetsSynced, gradsSynced, get active() { return !!E.S; }, get rendering() { return !!E.S?.rendering; }, get state() { return E.S; } };
   E.api = api;
   return api;
 }

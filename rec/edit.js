@@ -39,6 +39,9 @@
 //     Since page version 20 (the post look, look.js; optional fields):
 //     bg0grad / grad on a change: a category gradient ("gaming", or "gaming/night" for the dark one); color stays the
 //              gradient's main color. A new edit opens on DEFAULT_CAT's gradient. The video's category = bg0grad's.
+//     Since version 32 (session 7; optional): grads = {id: {name, g: [dark, mid, light]}}, the gradients the edit uses that
+//              are not the built-in ones (an own one "u…", or a category's with the user's colors); look.js ensureGrads adds
+//              the ones this browser lacks. Written on save (withGrads); a "grad" / "cat" of an unknown id draws the plain color.
 //     Since version 31 (session 8; optional): texts[].align "right" | "center" | "left" = the lines at that edge of the
 //              text block (a gate: of its column); absent = centered (a gate's lines from the start edge of its column).
 //     texts:   style "gate" too (the "שער" panel: the category gradient with a hand-cut top edge across the frame, the
@@ -118,7 +121,7 @@
 import { BG } from "./avatar.js";
 import { joinsOf } from "./joins.js";
 import { eliranAt } from "./layers.js";
-import { DEFAULT_CAT, gradColor } from "./look.js";
+import { DEFAULT_CAT, gradColor, ensureGrads, usedGrads } from "./look.js";
 import { seqOf, outView, normCuts, allCuts, sortedT } from "./seq.js";
 
 export const EDIT_VERSION = 2;
@@ -204,6 +207,15 @@ export function checkEdit(e) {
   e.holds ??= [];
   e.sfx ??= [];
   e.version = EDIT_VERSION; // a version 1 edit has no cuts, so it means the same as version 2
+  ensureGrads(e); // session 7: the gradients this edit brought along, when this browser lacks them
+  return e;
+}
+// Session 7 (shared gradients): `grads` = {id: {name, g: [dark, mid, light]}}, the gradients the edit uses that are not the
+// built-in ones (an own one, or a category's with changed colors), so a render on the PC, Claude's edit and a phone that has
+// not synced yet draw the same colors. Written when the edit is saved; absent when it uses only the built-in ones.
+export function withGrads(e) {
+  const g = usedGrads(e);
+  if (Object.keys(g).length) e.grads = g; else delete e.grads;
   return e;
 }
 export const isEmpty = (e) => !e.camera.length && !e.effects.length && !e.bg.length && !e.media?.length && !e.texts?.length && !e.bg0img && !e.bg0vid

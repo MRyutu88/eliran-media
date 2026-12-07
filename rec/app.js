@@ -19,6 +19,9 @@ import { desk, initDesk } from "./desk.js";
 import { createPC } from "./pc.js";
 import { loadSounds } from "./sfx.js";
 import { loadTitles, saveTitles } from "./titles.js";
+import { loadGrads, saveGrads } from "./grads.js";
+import { applyGradients } from "./look.js";
+import { buildGradients } from "./gradui.js";
 import { html as iconHtml } from "./ui_icons.js";
 import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js";
 
@@ -49,7 +52,7 @@ const ui = {
   micRetry: $("mic-retry"), mirror: $("t-mirror"), showCam: $("t-cam"), fBody: $("f-body"), fClose: $("f-close"),
   calib: $("calib"), swap: $("swap"), devices: $("devices"), camSel: $("cam-sel"), micSel: $("mic-sel"), install: $("install"), importBtn: $("takes-import"), importPick: $("takes-pick"), takesBtn: $("takes-btn"), setBtn: $("set-btn"),
   set: $("settings"), setList: $("set-list"), setClose: $("set-close"), setReset: $("set-reset"),
-  tabBody: $("tab-body"), tabVoice: $("tab-voice"), tabStudio: $("tab-studio"), presetInput: $("preset-input"), resultNote: $("result-note"),
+  tabBody: $("tab-body"), tabVoice: $("tab-voice"), tabStudio: $("tab-studio"), tabGrads: $("tab-grads"), presetInput: $("preset-input"), resultNote: $("result-note"),
   result: $("result"), playback: $("playback"), meta: $("meta"), share: $("share"), save: $("save"), savePerf: $("save-perf"),
   resultReplay: $("result-replay"), resultEdit: $("result-edit"), again: $("again"),
   takes: $("takes"), takesList: $("takes-list"), takesClose: $("takes-close"), takesNote: $("takes-note"),
@@ -120,6 +123,7 @@ let body = null;                 // BodyRig (body.js) on the loaded model, for l
 const bodySettings = loadSettings(); // "⚙ הגדרות"; changed in place, so every rig that holds it sees changes at once
 const voiceSettings = loadVoice();   // "⚙ הגדרות" -> "🎤 קול" (voice.js); also changed in place
 let presets = loadPresets();         // motion presets (body.js)
+applyGradients(loadGrads());         // session 7: the shared gradients (grads.js) into look.js CATS, before anything draws
 let liveVoice = null;                // the live mic chain (voice.js createLiveVoice): its track goes into the video
 let monitorOn = false;               // "🎧 לשמוע בזמן אמת"
 const stats = { frames: 0, dets: 0, detMs: 0, t: performance.now(), face: false };
@@ -1127,8 +1131,10 @@ function buildSettings() {
   ui.tabBody.setAttribute("aria-pressed", String(setTab === "body"));
   ui.tabVoice.setAttribute("aria-pressed", String(setTab === "voice"));
   ui.tabStudio.setAttribute("aria-pressed", String(setTab === "studio"));
-  ui.setReset.hidden = setTab === "studio";
+  ui.tabGrads.setAttribute("aria-pressed", String(setTab === "grads"));
+  ui.setReset.hidden = setTab === "studio" || setTab === "grads";
   if (setTab === "voice") buildVoice(ui.setList); else if (setTab === "studio") studio.buildSettings(ui.setList);
+  else if (setTab === "grads") buildGradients(ui.setList, { mk, refresh: () => studioNow()?.refreshPresets(), onChange: () => { studioNow()?.presetsChanged(); editor.gradsSynced?.(); }, rebuild: buildSettings });
   else { buildBody(ui.setList); ui.setList.append(perfSection()); }
 }
 // session 5: the FPS bar is a developer tool, so it is a switch here ("הצג ביצועים"), on by default only on a computer
@@ -1149,11 +1155,12 @@ function setMenu(open) { liveMenu.hidden = !open; menuBtn.setAttribute("aria-exp
 menuBtn.onclick = (e) => { e.stopPropagation(); setMenu(liveMenu.hidden); };
 liveMenu.addEventListener("click", () => setMenu(false)); // after the item's own handler
 document.addEventListener("click", (e) => { if (!liveMenu.hidden && !liveMenu.contains(e.target)) setMenu(false); });
-function openSettings(tab) { if (tab === "body" || tab === "voice" || tab === "studio") setTab = tab; buildSettings(); ui.set.hidden = false; }
+function openSettings(tab) { if (tab === "body" || tab === "voice" || tab === "studio" || tab === "grads") setTab = tab; buildSettings(); ui.set.hidden = false; }
 ui.setBtn.onclick = () => openSettings();
 ui.tabBody.onclick = () => { setTab = "body"; buildSettings(); };
 ui.tabVoice.onclick = () => { setTab = "voice"; buildSettings(); };
 ui.tabStudio.onclick = () => { setTab = "studio"; buildSettings(); };
+ui.tabGrads.onclick = () => { setTab = "grads"; buildSettings(); };
 ui.setClose.onclick = () => { ui.set.hidden = true; };
 ui.setReset.onclick = () => {
   if (setTab === "voice") {
@@ -1173,6 +1180,8 @@ const studio = createStudio({ idb, allTakes, putTake, putMedia, getMedia, openEd
   // version 22: the motion presets go through the studio repo (studio.js syncPresets, body.js mergePresets)
   presets: { get: () => presets, set: (p) => { presets = p; savePresets(presets); paintPresets(); } },
   titles: { get: loadTitles, set: (p) => { saveTitles(p); editor.titlesSynced(); } },
+  // session 7: the shared gradients (grads.js, shared/gradients.json); a sync changed them: look.js CATS again, the open sheet repainted
+  grads: { get: loadGrads, set: (p) => { saveGrads(p); applyGradients(loadGrads()); editor.gradsSynced?.(); if (setTab === "grads" && !ui.set.hidden && !ui.setList.querySelector(".grad-edit")) buildSettings(); } },
   assets, assetsSynced: () => editor.assetsSynced?.() });
 initDesk({ editor, importTakes, addClips: (files) => studio.addClips(files), say,
   live: { active: () => !!liveRec, toggle: () => (liveRec?.paused ? (countdown ? finishCount() : resumeRec()) : pauseRec()), retake: retakeRec, stop: () => ui.record.click() } });

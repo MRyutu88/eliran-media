@@ -136,5 +136,7 @@ export function install(E) {
   const jumpTo = (o) => { if (E.S) { pause(); seekOut(o, true); place(); } }; // the playhead to output time o (tests)
   // the title presets changed on another device (studio sync): the open panel shows them
   const titlesSynced = () => { if (E.S?.sel === "titles") sheet(); };
-  Object.assign(E, { jump, isVideo, drop, cmd, selectTake, jumpTo, titlesSynced, copyable, copyItem, pasteItem, dupItem });
+  // the shared gradients changed (studio sync): the open sheet and the frame draw them
+  const gradsSynced = () => { if (E.S) { sheet(); draw(); } };
+  Object.assign(E, { jump, isVideo, drop, cmd, selectTake, jumpTo, titlesSynced, gradsSynced, copyable, copyItem, pasteItem, dupItem });
 }
