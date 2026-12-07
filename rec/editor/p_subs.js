@@ -63,6 +63,20 @@ export function install(E) {
       if (E.S === s0 && E.S.sel === "subs") sheet();
     }
   }
+  async function askTranscript() {
+    const s0 = E.S;
+    if (!ctx.studio?.askTranscript) return;
+    try {
+      await ctx.putTake(s0.rec); // the studio sends the saved take
+      await ctx.studio.askTranscript(s0.rec);
+      s0.txAsked = true;
+      flash("💬 ביקשתי תמלול. המילים יחזרו לכאן כשהמחשב מוכן.");
+    } catch (e) {
+      console.warn("askTranscript", e);
+      flash("לא הצלחתי לבקש תמלול: " + (e.message || e.name), true);
+    }
+    if (E.S === s0 && E.S.sel === "subs") sheet();
+  }
   function subsPanel(body) {
     const subs = E.S.edit.subs, tx = E.S.rec.transcript;
     if (tx?.words?.length) {
@@ -77,7 +91,11 @@ export function install(E) {
       body.append(el("p", "ed-tip", "אין עדיין תמלול להקלטה הזאת."),
         buttons("במחשב", [[E.S.txBusy ? "⏳ מתמלל… (עד דקה)" : "🎙 תמלל עכשיו", transcribeHere, "main"]]));
     } else {
-      body.append(el("p", "ed-tip", "כתוביות מדויקות מגיעות מהתמלול במחשב: שולחים את ההקלטה לסטודיו (🎞 הקלטות ← 📤 לסטודיו), והמחשב מחזיר לכאן את המילים עם הזמנים. בינתיים אפשר להקליד:"));
+      // session 8, "💬 רק תמלול": the take goes to the studio with want "transcribe" (no Claude edits it); the PC, or a cloud
+      // session (`studio.py edit-transcripts`), writes the words and the loop in studio.js puts them on the take
+      body.append(el("p", "ed-tip", E.S.txAsked ? "⏳ ביקשתי תמלול. כשהמחשב דלוק (או שסשן בענן רץ) המילים יחזרו לכאן לבד."
+        : "כתוביות מדויקות מגיעות מהתמלול: 💬 רק תמלול שולח את ההקלטה לסטודיו, והמילים עם הזמנים חוזרות לכאן (בלי ש-Claude יערוך). בינתיים אפשר להקליד:"),
+      buttons("", [[E.S.txAsked ? "💬 לבקש שוב" : "💬 רק תמלול", askTranscript, "main"]]));
     }
     const wrap = el("div", "ed-field"), ta = el("textarea", "ed-text");
     ta.dir = "auto"; ta.rows = 2; ta.value = E.S.subText; ta.placeholder = "מה נאמר בהקלטה";
@@ -86,6 +104,7 @@ export function install(E) {
     wrap.append(el("span", "ed-lbl2", "להקליד"), ta);
     body.append(wrap, buttons("", [["✎ פזר על הדיבור", spread]]));
     if (!subs?.words?.length) return;
+    body.append(buttons("תיקון", [["✎ עורך תמלול (זמן של כל מילה)", () => E.select("words"), "main"]])); // session 8, p_words.js
     const st = subStyle(subs, E.S.edit), set = (k, v) => { E.S.edit.subs.style = { ...(E.S.edit.subs.style || {}), [k]: v }; };
     const fw = el("div", "ed-field"), fr = el("div", "chips");
     fw.append(el("span", "ed-lbl2", "גופן"), fr);
@@ -131,7 +150,7 @@ export function install(E) {
       wrap,
       el("p", "ed-tip", "לתקן מילה: ללחוץ עליה ולכתוב. מילה ריקה נמחקת. ⇥ לסמן = העמוד מתחיל בנקודת הסמן."),
       buttons("זמן", [["מוקדם יותר 0.1", nudge(-100)], ["מאוחר יותר 0.1", nudge(100)]]),
-      buttons("", [["🎨 עיצוב הכתוביות", () => select("subs")]]),
+      buttons("", [["🎨 עיצוב הכתוביות", () => select("subs")], ["✎ עורך תמלול", () => { E.wordsPick(pg.words[0]?.ref || null); select("words"); }]]),
     );
   }
 

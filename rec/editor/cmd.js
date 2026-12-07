@@ -2,6 +2,7 @@
 // Moved out of the one createEditor closure in version 28 (upgrade plan, session 4); E = the editor's shared
 // context (editor.js): E.S the open editor, E.ui, E.ctx, and every module's functions.
 import { VOL } from "../layers.js";
+import { newId } from "../edit.js";
 import { $, PANELS } from "./util.js";
 
 export function install(E) {
@@ -55,7 +56,51 @@ export function install(E) {
     }
     if (skipped) flash(zone === "bg" ? "נכנס רק קובץ אחד כרקע. את השאר אפשר לגרור על Eliran (קופץ)." : "חלק מהקבצים לא נתמכים (תמונה, וידאו או קול).", true);
   }
+  // ---- copy / paste / duplicate (session 8): Ctrl+C, Ctrl+V, Ctrl+D on a computer; "⧉ שכפל" / "📋 הדבק כאן" in the item's panel
+  // An item = a block of a strip (a camera key, an effect, a background change, a picture / pop-up video, a text, a marker, a
+  // sound effect). The copy is kept in E.clip (inside the page: it also works between two takes of the editor, and no
+  // permission prompt on the phone); a paste is a new item (new id) at the playhead, selected, one undo step.
+  const LISTS = { camera: "camera", effects: "effects", bg: "bg", media: "media", text: "texts", marker: "markers", sfx: "sfx" };
+  const copyable = (id) => !!E.S && !!id && id !== "cam0" && id !== "bg0" && !PANELS.includes(id) && !!LISTS[kindOf(id)] && !!find(id);
+  const NAMES = { camera: "מפתח מצלמה", effects: "אפקט", bg: "שינוי רקע", media: "תמונה", text: "טקסט", marker: "סמן", sfx: "אפקט סאונד" };
+  function copyItem(id = E.S?.sel) {
+    if (!copyable(id)) return false;
+    const kind = kindOf(id);
+    E.clip = { kind, item: structuredClone(find(id)) };
+    try { navigator.clipboard?.writeText?.("")?.catch?.(() => {}); } catch { /* the page's own copy is what Ctrl+V uses */ }
+    flash(`⧉ ${NAMES[kind]} הועתק. לשים את הסמן במקום אחר ולהדביק (Ctrl+V או 📋 הדבק כאן).`);
+    return true;
+  }
+  // the pasted item at take time `at` (default: the playhead); a new id, never a pending suggestion
+  function pasteItem(at = Math.round(E.S?.tv ?? 0)) {
+    if (!E.S || E.S.rendering || !E.clip) return null;
+    pause();
+    const { kind, item } = E.clip, key = LISTS[kind], it = structuredClone(item), before = E.snap();
+    it.id = newId();
+    delete it.approved;
+    it.t = Math.round(Math.min(Math.max(0, at), Math.max(0, E.S.dur - (it.dur ? 500 : 0))));
+    (E.S.edit[key] ||= []).push(it);
+    E.changed(before);
+    select(it.id);
+    return it.id;
+  }
+  // a copy of the selected item: at the playhead; when the playhead is on the item itself, right after it
+  function dupItem(id = E.S?.sel) {
+    if (!copyable(id)) return null;
+    const it = find(id), keep = E.clip;
+    E.clip = { kind: kindOf(id), item: structuredClone(it) };
+    const now = Math.round(E.S.tv), at = Math.abs(now - it.t) > 50 ? now : it.t + (it.dur || 400);
+    const got = pasteItem(at);
+    E.clip = keep;
+    if (got) flash(`⧉ ${NAMES[kindOf(got)]} שוכפל.`);
+    return got;
+  }
   const cmd = {
+    copy: () => copyItem(),
+    pasteItem: () => pasteItem(),
+    dup: () => dupItem(),
+    hasClip: () => !!E.clip && !!E.S,
+    transcriptArrived() { if (E.S && (E.S.sel === "subs" || E.S.sel === "words")) { E.S.txAsked = false; sheet(); } },
     toggle: () => ui.play.onclick(),
     jump: (o) => E.S && jump(o),
     nudge: (ms) => E.S && jump(Math.max(0, E.S.o + ms)),
@@ -91,5 +136,5 @@ export function install(E) {
   const jumpTo = (o) => { if (E.S) { pause(); seekOut(o, true); place(); } }; // the playhead to output time o (tests)
   // the title presets changed on another device (studio sync): the open panel shows them
   const titlesSynced = () => { if (E.S?.sel === "titles") sheet(); };
-  Object.assign(E, { jump, isVideo, drop, cmd, selectTake, jumpTo, titlesSynced });
+  Object.assign(E, { jump, isVideo, drop, cmd, selectTake, jumpTo, titlesSynced, copyable, copyItem, pasteItem, dupItem });
 }

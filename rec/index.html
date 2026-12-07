@@ -20,7 +20,7 @@
      minutes; mixed old/new files crashed the page on "טוען…" (25.11). So every local module is loaded as file.js?v=N:
      the script below writes the import map (the CDN packages + each file in MODS -> ?v=N) and app.js?v=N is started at
      the end of the body. A new .js file of the page must be added to MODS (tests/rec/version.mjs checks it). -->
-<meta name="rec-version" content="30">
+<meta name="rec-version" content="31">
 <script>
   (function () {
     var V = document.querySelector('meta[name="rec-version"]').content;
@@ -28,7 +28,7 @@
       "mapping", "music", "pc", "recorder", "render", "seq", "sfx", "studio", "subs", "take", "text", "ticket", "titles",
       "tracking", "ui_icons", "video", "voice",
       "editor/cmd", "editor/core", "editor/groups", "editor/helpers", "editor/p_cuts", "editor/p_library", "editor/p_markers", "editor/p_media", "editor/p_mediawin",
-      "editor/p_music", "editor/p_scene", "editor/p_sfx", "editor/p_subs", "editor/p_takes", "editor/p_text", "editor/p_titles",
+      "editor/p_music", "editor/p_scene", "editor/p_sfx", "editor/p_subs", "editor/p_takes", "editor/p_text", "editor/p_titles", "editor/p_words",
       "editor/preview", "editor/renderpanel", "editor/sheet", "editor/timeline", "editor/util"];
     var map = { imports: {
       "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
@@ -319,6 +319,22 @@
   .ed-word { font: 16px system-ui, sans-serif; background: #110c16; color: var(--cream); border: 1px solid var(--line);
              border-radius: 8px; padding: 6px 8px; min-width: 2.5em; }
   .ed-word:focus { outline: 2px solid var(--hot); }
+  /* the transcript editor (session 8, editor/p_words.js): a lane of word blocks; time runs right to left like the strips */
+  .wd-head { font-size: 12px; color: var(--dim); text-align: center; }
+  .wd-lane { position: relative; height: 66px; background: #110c16; border: 1px solid var(--line); border-radius: 10px;
+             touch-action: pan-y; overflow: hidden; user-select: none; }
+  .wd-cur { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--hot); pointer-events: none; z-index: 3; }
+  .wd-w { position: absolute; height: 28px; box-sizing: border-box; background: #3a3010; border: 1px solid #FFD23F; border-radius: 6px;
+          font-size: 13px; line-height: 26px; padding: 0 4px; overflow: visible; white-space: nowrap; color: var(--cream); }
+  .wd-w > span { display: block; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+  .wd-w[data-row="0"] { top: 4px; }
+  .wd-w[data-row="1"] { top: 34px; }
+  .wd-w.cut { opacity: .45; border-style: dashed; }
+  .wd-w.sel { background: #5a4812; border-color: var(--hot); border-width: 2px; z-index: 2; touch-action: none; }
+  .wd-h { position: absolute; top: -2px; bottom: -2px; width: 16px; background: var(--hot); opacity: .85; border-radius: 4px; touch-action: none; }
+  .wd-h.start { right: -9px; }
+  .wd-h.end { left: -9px; }
+  .wd-in { flex: 1; min-width: 0; }
   /* the title presets, the studio's clips in the "מדיה" panel */
   .ed-titles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
   .ed-tpl { display: flex; flex-direction: column; align-items: stretch; gap: 2px; text-align: start; padding: 8px 10px; }

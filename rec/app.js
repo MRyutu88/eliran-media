@@ -844,7 +844,7 @@ const editor = createEditor({
   tracks: { list: () => studio.musicList(), get: (id) => studio.musicTrack(id) },
   pc,
   assets, // session 6: the media window (editor/p_mediawin.js)
-  studio: { connected: () => !!studioNow()?.connected(), requestImage: (url) => studioNow().requestImage(url),
+  studio: { connected: () => !!studioNow()?.connected(), askTranscript: (t) => studioNow().askTranscript(t), requestImage: (url) => studioNow().requestImage(url),
             requestDownload: (url) => studioNow().requestDownload(url) },
   rerecord: (rec, info) => startRedo(rec, info), // version 21: "🎙 הקלט מחדש" on a take in the editor
   // version 23: the title presets go through the studio repo like the motion presets (studio.js syncTitles)
@@ -1197,6 +1197,7 @@ async function setTranscript(takeId, tx) {
   const open = editor.state?.rec;
   if (open?.id === takeId) open.transcript = t.transcript; // the editor saves its own record: keep it there too
   await putTake(open?.id === takeId ? open : t);
+  if (open?.id === takeId) editor.cmd.transcriptArrived?.(); // session 8: an open "💬 כתוביות" panel shows the words at once
   return true;
 }
 

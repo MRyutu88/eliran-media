@@ -498,6 +498,20 @@ export function createStudio(ctx) {
     await putJson(`inbox/${s.req}/want.json`, { format: "eliran-studio-want", version: 1, id: s.req, want: "edit", note, at: Date.now() }, `phone: edit ${s.req}`);
     s.want = "edit"; s.asked = Date.now(); saveState();
   }
+  // "💬 רק תמלול" (rec 31, session 8): only the words of a take, no Claude. A take not sent yet goes with want "transcribe";
+  // one already sent gets inbox/<req>/transcribe.json. The PC's sync (or `studio.py edit-transcripts` in the cloud) writes
+  // transcript.json, and the loop above puts it on the take. -> "sent" | "asked"
+  async function askTranscript(t) {
+    if (!api) throw new Error("הסטודיו לא מחובר (⚙ הגדרות ← 🔗 סטודיו)");
+    const s = state.sent[t.id];
+    if (s) {
+      await putJson(`inbox/${s.req}/transcribe.json`, { format: "eliran-studio-want-transcript", version: 1, id: s.req, at: Date.now() }, `phone: transcript ${s.req}`);
+      delete s.tx; saveState();
+    } else await sendTake(t, { notes: "", links: [], withEdit: false, files: [], want: "transcribe", clips: [] });
+    remote.head = null;
+    sync({ quiet: true });
+    return s ? "asked" : "sent";
+  }
   async function askCloud(s) {
     await putJson(`inbox/${s.req}/cloud.json`, { format: "eliran-studio-cloud", version: 1, id: s.req, at: Date.now() }, `phone: edit ${s.req} in the cloud`);
     s.cloud = Date.now(); saveState();
@@ -1082,5 +1096,5 @@ export function createStudio(ctx) {
   if (api) setTimeout(async () => { await loadClips().catch(() => {}); sync({ quiet: true }); }, 4000);
   window.__studio = { sync, open, close, received, editState, get remote() { return remote; }, get state() { return state; }, get clips() { return clips; }, get busy() { return busy; }, cfg: () => cfg };
   return { addClips, open, close, sync, get, openFor, buildSettings, sent: (id) => state.sent[id] || null, loadClips, received, libraryList, libraryClip, musicList, musicTrack,
-    presetsChanged, refreshPresets, connected: () => !!api, requestDownload: (url, note) => requestDownload(url, null, null, note), requestImage, assetFile };
+    presetsChanged, refreshPresets, connected: () => !!api, askTranscript, requestDownload: (url, note) => requestDownload(url, null, null, note), requestImage, assetFile };
 }

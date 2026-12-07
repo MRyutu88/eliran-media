@@ -3,7 +3,7 @@
 // context (editor.js): E.S the open editor, E.ui, E.ctx, and every module's functions.
 import { newId } from "../edit.js";
 import { shownAt, SLIDE_DIRS, TEXT_ANIMS, TEXT_SPOTS } from "../layers.js";
-import { TEXT_STYLES, TEXT_COLORS, FONTS, CAT_STYLES, gateY } from "../text.js";
+import { TEXT_STYLES, TEXT_COLORS, FONTS, CAT_STYLES, ALIGNS, gateY } from "../text.js";
 import { CATS, DEFAULT_CAT, colorsOf, videoCat, swatchCss } from "../look.js";
 import { $, el } from "./util.js";
 
@@ -72,6 +72,8 @@ export function install(E) {
       fr.append(b);
     }
     out.push(fw);
+    // session 8: the lines at the right / center / left edge of the block (absent = as before: centered)
+    out.push(chips("יישור", ALIGNS, it.align || (it.style === "gate" ? null : "center"), (v) => { if (v === "center" && it.style !== "gate") delete it.align; else it.align = v; }));
     if (CAT_STYLES.includes(it.style)) { // the category gradient of a gate's panel or a box (version 20)
       const gw = el("div", "ed-field"), gr = el("div", "ed-swatches");
       gw.append(el("span", "ed-lbl2", it.style === "gate" ? "צבעי הפאנל" : "צבע התיבה"), gr);

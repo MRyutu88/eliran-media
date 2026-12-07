@@ -17,7 +17,7 @@ export const GROUPS = [
   { g: "sound", name: "סאונד", icon: "sound", rows: ["music", "sfx"] },
 ];
 export const GROUP_OF = Object.fromEntries(GROUPS.flatMap((x) => x.rows.map((r) => [r, x])));
-export const PANELS = ["cuts", "subs", "music", "library", "titles"]; // panels that are not an item on the strips
+export const PANELS = ["cuts", "subs", "music", "library", "titles", "words"]; // panels that are not an item on the strips
 export const RULER = 18, ROW_H = 25, GROUP_GAP = 4; // version 21: 25 (was 28); session 5: a gap between groups
 export const secs = (ms) => (ms / 1000).toFixed(1);
 export { light } from "../text.js"; // a light color? (one copy since version 28)

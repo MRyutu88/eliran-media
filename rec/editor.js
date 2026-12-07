@@ -26,6 +26,7 @@ import { install as helpersPart } from "./editor/helpers.js";
 import { install as p_cutsPart } from "./editor/p_cuts.js";
 import { install as p_markersPart } from "./editor/p_markers.js";
 import { install as p_subsPart } from "./editor/p_subs.js";
+import { install as p_wordsPart } from "./editor/p_words.js";
 import { install as p_mediaPart } from "./editor/p_media.js";
 import { install as p_libraryPart } from "./editor/p_library.js";
 import { install as p_mediawinPart } from "./editor/p_mediawin.js";
@@ -68,7 +69,7 @@ export function createEditor(ctx) {
   const opts = { size: "1080", fps: 30, ss: 1 };
 
   const E = { ctx, stage, ui, opts, S: null };
-  for (const install of [corePart, timelinePart, p_takesPart, sheetPart, p_scenePart, helpersPart, p_cutsPart, p_markersPart, p_subsPart, p_mediaPart, p_libraryPart, p_mediawinPart, p_musicPart, p_textPart, p_sfxPart, p_titlesPart, previewPart, renderpanelPart, cmdPart, groupsPart]) install(E);
+  for (const install of [corePart, timelinePart, p_takesPart, sheetPart, p_scenePart, helpersPart, p_cutsPart, p_markersPart, p_subsPart, p_wordsPart, p_mediaPart, p_libraryPart, p_mediawinPart, p_musicPart, p_textPart, p_sfxPart, p_titlesPart, previewPart, renderpanelPart, cmdPart, groupsPart]) install(E);
   const { cmd } = E;
   const bodyChanged = (...a) => E.bodyChanged(...a);
   const close = (...a) => E.close(...a);

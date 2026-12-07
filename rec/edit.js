@@ -39,6 +39,8 @@
 //     Since page version 20 (the post look, look.js; optional fields):
 //     bg0grad / grad on a change: a category gradient ("gaming", or "gaming/night" for the dark one); color stays the
 //              gradient's main color. A new edit opens on DEFAULT_CAT's gradient. The video's category = bg0grad's.
+//     Since version 31 (session 8; optional): texts[].align "right" | "center" | "left" = the lines at that edge of the
+//              text block (a gate: of its column); absent = centered (a gate's lines from the start edge of its column).
 //     texts:   style "gate" too (the "שער" panel: the category gradient with a hand-cut top edge across the frame, the
 //              lines filling its width), cat = the gradient of a "gate" or "box" (absent: a box in its plain color, a
 //              gate in the video's category), font "secular" too. subs.style.hot absent = the category's light color.

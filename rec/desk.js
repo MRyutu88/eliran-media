@@ -39,6 +39,9 @@ export function initDesk(ctx) {
       if (e.code === "KeyZ" && !e.shiftKey) act = c.undo;
       else if ((e.code === "KeyZ" && e.shiftKey) || e.code === "KeyY") act = c.redo; // session 5
       else if (e.code === "KeyS") act = () => editor.flushSave(); // it saves by itself; no "save page as"
+      // session 8: copy, duplicate (Ctrl+V is the paste event below: a picture or a link first, else the copied item)
+      else if (e.code === "KeyC" && !e.shiftKey && editor.state?.sel) act = () => c.copy();
+      else if (e.code === "KeyD" && !e.shiftKey && editor.state?.sel) act = () => c.dup(); // not "bookmark this page"
     } else if (e.code === "Space" || e.code === "KeyK") act = () => !e.repeat && c.toggle();
     else if (e.code === "KeyJ") act = () => c.nudge(-2000);
     else if (e.code === "KeyL") act = () => c.nudge(2000);
@@ -104,7 +107,10 @@ export function initDesk(ctx) {
   addEventListener("paste", (e) => {
     if (!editing() || overlay() || typing(e.target)) return;
     const files = [...(e.clipboardData?.files || [])], text = e.clipboardData?.getData("text/plain") || "";
-    if (!files.length && !/https?:\/\//i.test(text)) return;
+    if (!files.length && !/https?:\/\//i.test(text)) { // nothing from outside: the item copied with Ctrl+C (session 8)
+      if (editor.cmd.hasClip()) { e.preventDefault(); editor.cmd.pasteItem(); }
+      return;
+    }
     e.preventDefault();
     editor.cmd.paste(files, text);
   });

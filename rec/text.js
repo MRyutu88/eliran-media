@@ -67,6 +67,10 @@ const graphemes = (s) => (seg ? [...seg.segment(s)].map((x) => x.segment) : Arra
 const isRtl = (s) => { const m = s.match(/[A-Za-zÀ-ɏ֐-׿יִ-ﭏ]/); return !m || /[֐-׿יִ-ﭏ]/.test(m[0]); };
 const fontOf = (m) => FONTS[m.font] || FONTS[TEXT_STYLES[m.style]?.font] || FONTS.rubik;
 const styleOf = (m) => (TEXT_STYLES[m.style] ? m.style : "title");
+// Session 8 (docs/upgrade_plan.md): the alignment of the lines in a text, `align`: "right" | "center" | "left" | absent
+// (absent = as before: centered, a gate's lines from the start edge of its column)
+export const ALIGNS = [["right", "ימין"], ["center", "מרכז"], ["left", "שמאל"]];
+const alignOf = (m) => (m.align === "right" || m.align === "left" || m.align === "center" ? m.align : null);
 // The visible characters of a text (for the typing animation): every grapheme but spaces and line breaks.
 export const charCount = (m) => graphemes(String(m.text || "").replace(/\s+/g, "")).length;
 
@@ -158,7 +162,8 @@ export function textCanvas(m, n = Infinity) {
   const total = charCount(m), shown = Math.min(total, n);
   const split = lettersOf(m) && shown >= total; // the letters on their own canvas, with a box each (fx.js, layers.js)
   const style = styleOf(m), cat = CATS[m.cat] ? m.cat : null;
-  const key = JSON.stringify([m.text, m.style, m.font, m.color, m.size, cat, shown >= total ? -1 : shown, fontsGen, split]);
+  const align = alignOf(m);
+  const key = JSON.stringify([m.text, m.style, m.font, m.color, m.size, cat, shown >= total ? -1 : shown, fontsGen, split, align]);
   const hit = cache.get(m.id);
   if (hit && hit.key === key) return hit;
   const font = fontOf(m), color = m.color || TEXT_STYLES[style].color;
@@ -217,7 +222,9 @@ export function textCanvas(m, n = Infinity) {
   if (worn) { L.width = W; L.height = H; }
   const t = L.getContext("2d");
   t.textBaseline = "middle";
-  // the lines: centered (a gate's: from the column's start edge); typing grows each line from its start edge
+  // the lines: centered (a gate's: from the column's start edge); typing grows each line from its start edge.
+  // m.align (session 8): "right" / "left" / "center" puts the lines at that edge of the text block (a gate: of its column)
+  const area = gate ? [(REF - col) / 2, (REF + col) / 2] : [W / 2 - maxW / 2, W / 2 + maxW / 2];
   let left = shown, y = top;
   lines.forEach((line, i) => {
     const lh = lhs[i], yc = y + lh / 2 + px[i] * 0.02, lw = widths[i], rtl = isRtl(line);
@@ -227,17 +234,20 @@ export function textCanvas(m, n = Infinity) {
     for (let seen = 0; j < gs.length; j++) { if (gs[j] !== " " && ++seen > left) break; }
     left = Math.max(0, left - gs.filter((x) => x !== " ").length);
     const part = j >= gs.length ? line : gs.slice(0, j).join("");
+    // where the line starts: its left edge, then the x the text is drawn from (the start edge: the right one for Hebrew)
+    const edge = align === "left" ? area[0] : align === "right" ? area[1] - lw : (area[0] + area[1]) / 2 - lw / 2;
+    const lineLeft = gate && !align ? (rtl ? (REF + col) / 2 - lw : (REF - col) / 2) : edge;
     if (style === "mark" && line.trim()) {
       g.save();
       g.fillStyle = color;
-      g.beginPath(); cutRect(g, W / 2 - lw / 2 - F * 0.3, yc - lh * 0.46, lw + F * 0.6, lh * 0.92, seed + i, F * 0.035); g.fill();
+      g.beginPath(); cutRect(g, lineLeft - F * 0.3, yc - lh * 0.46, lw + F * 0.6, lh * 0.92, seed + i, F * 0.035); g.fill();
       g.restore();
     }
     if (!part.trim()) { if (glyphs && i < lines.length - 1) word++; return; }
     t.font = fontAt(px[i]);
     t.direction = rtl ? "rtl" : "ltr";
     t.textAlign = "start";
-    const x = gate ? (rtl ? (REF + col) / 2 : (REF - col) / 2) : rtl ? W / 2 + lw / 2 : W / 2 - lw / 2;
+    const x = rtl ? lineLeft + lw : lineLeft;
     if (glyphs) {
       const r = glyphBoxes(t, gs, x, rtl, word, li);
       for (const q of r.out) glyphs.push({ ...q, yc, y0: y - lh, y1: y, px: px[i], font: t.font, fill: fg, line: i });

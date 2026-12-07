@@ -38,7 +38,7 @@ const BUILTIN_NAMES = new Set(BUILTIN.map((p) => p.name));
 export const isBuiltin = (name) => BUILTIN_NAMES.has(name);
 
 // ---- checking (what is read from localStorage or the repo) ------------------------------------------------------
-const TEXT_KEYS = ["text", "dur", "style", "font", "color", "cat", "size", "x", "y", "rot", "anim", "dir", "out", "idle", "idleAmt", "pin", "pout", "layer"];
+const TEXT_KEYS = ["text", "dur", "style", "font", "color", "cat", "size", "x", "y", "rot", "anim", "dir", "out", "idle", "idleAmt", "pin", "pout", "layer", "align"];
 const pname = (n) => (typeof n === "string" ? n.trim().slice(0, 30) : "");
 const num = (v, d) => (typeof v === "number" && Number.isFinite(v) ? v : d);
 function checkOne(p) {

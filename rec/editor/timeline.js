@@ -40,6 +40,7 @@ export function install(E) {
     const o = E.S.o, k = E.S.k;
     ui.content.style.transform = `translateX(${o * k}px)`;
     ui.time.textContent = `${fmtT(o)} / ${fmtT(outDur())}`;
+    E.S.wordsView?.sync(); // the transcript editor's lane follows the playhead (p_words.js)
     if (E.S.rangeEl && E.S.cutA != null) { // the part being marked for "🗑 מחק": from the start mark to the playhead
       const a = O(E.S.cutA), lo = Math.min(a, o), hi = Math.max(a, o);
       E.S.rangeEl.style.right = `${lo * k}px`; E.S.rangeEl.style.width = `${Math.max(2, (hi - lo) * k)}px`;

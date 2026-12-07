@@ -13,6 +13,7 @@ export function install(E) {
   const { ui } = E;
   const O = (...a) => E.O(...a);
   const Q = (...a) => E.Q(...a);
+  const buttons = (...a) => E.buttons(...a);
   const changed = (...a) => E.changed(...a);
   const chips = (...a) => E.chips(...a);
   const close = (...a) => E.close(...a);
@@ -85,7 +86,7 @@ export function install(E) {
     : String(id).startsWith("join:") ? "join" : String(id).startsWith("take:") ? "take" : String(id).startsWith("hold:") ? "hold" : "bg");
   const onTop = (id) => !!id && (E.S.edit.media.some((x) => x.id === id) || E.S.edit.texts.some((x) => x.id === id));
   function select(id) {
-    if (E.S) E.S.sel = id;
+    if (E.S) { E.S.sel = id; if (!id) E.S.wordsView = null; }
     const m = id && (E.S?.edit.media.find((x) => x.id === id) || E.S?.edit.texts.find((x) => x.id === id));
     if (m && !E.S.playing && (E.S.tv < shownAt(m) || E.S.tv > m.t + m.dur - 260)) seek(Math.min(shownAt(m), m.t + m.dur), true);
     if (id && E.S && !E.S.playing) { // a marker / a subtitle page / a cut: the playhead goes there
@@ -131,9 +132,9 @@ export function install(E) {
 
   // session 5: the panel header's group (colour) and icon per kind of item
   const KIND_GROUP = { take: "takes", hold: "eliran", cuts: "takes", cut: "takes", drop: "takes", join: "takes", camera: "eliran",
-    text: "text", titles: "text", subs: "text", page: "text", bg: "media", media: "media", library: "media", effects: "fx",
+    text: "text", titles: "text", subs: "text", words: "text", page: "text", bg: "media", media: "media", library: "media", effects: "fx",
     sfx: "sound", music: "sound", marker: "sound" };
-  const KIND_ICON = { take: "film", hold: "hold", cuts: "cut", cut: "cut", drop: "retake", join: "hold", titles: "star", subs: "subs",
+  const KIND_ICON = { take: "film", hold: "hold", cuts: "cut", cut: "cut", drop: "retake", join: "hold", titles: "star", subs: "subs", words: "subs",
     page: "subs", library: "folder", sfx: "speaker", marker: "pin" };
   // session 6: "⭐ שמור למאגר" on a picture or a video of the edit (the media window, editor/p_mediawin.js)
   function starRow(mid) {
@@ -147,6 +148,7 @@ export function install(E) {
   }
   function sheet() {
     bump(E.S.edit);
+    E.S.wordsView = null; // the transcript editor's lane (p_words.js) sets it again when it is the panel
     const id = E.S.sel, it = find(id);
     if (!it) { select(null); return; }
     const kind = kindOf(id), body = ui.shBody, fixed = id === "cam0" || id === "bg0";
@@ -163,12 +165,16 @@ export function install(E) {
     if (kind === "cut") { ui.shTitle.textContent = `קטע שנמחק · ${at}`; cutPanel(it, body); return; }
     if (kind === "drop") { ui.shTitle.textContent = `${it.on === false ? "טייק שהוחזר" : "טייק שהוסר"} · ${at}`; dropPanel(it, body); return; }
     if (kind === "join") { ui.shTitle.textContent = `השהיה · ${at}`; joinPanel(joinOf(it), body); return; }
-    if (kind === "marker") { ui.shTitle.textContent = `סמן · ${at}`; markerPanel(it, body); return; }
+    // session 8: "⧉ שכפל" / "⎘ העתק" / "📋 הדבק כאן" at the end of an item's panel (cmd.js: copy, paste, duplicate)
+    const copyRow = () => (E.copyable(id) ? [buttons("", [["⧉ שכפל", () => E.dupItem()], ["⎘ העתק", () => E.copyItem()],
+      E.clip && ["📋 הדבק כאן", () => E.pasteItem()]])] : []);
+    if (kind === "marker") { ui.shTitle.textContent = `סמן · ${at}`; markerPanel(it, body); body.append(...copyRow()); return; }
     if (kind === "subs") { ui.shTitle.textContent = "כתוביות"; subsPanel(body); return; }
+    if (kind === "words") { ui.shTitle.textContent = "עורך תמלול"; E.wordsPanel(body); return; } // session 8
     if (kind === "music") { ui.shTitle.textContent = "מוזיקה"; musicPanel(body); return; }
     if (kind === "library") { ui.shTitle.textContent = "מדיה"; E.mediaWindow(body); return; } // session 6: the media window
     if (kind === "titles") { ui.shTitle.textContent = "כותרות מוכנות"; titlesPanel(body); return; }
-    if (kind === "sfx") { ui.shTitle.textContent = `אפקט סאונד · ${at}`; sfxPanel(it, body); return; }
+    if (kind === "sfx") { ui.shTitle.textContent = `אפקט סאונד · ${at}`; sfxPanel(it, body); body.append(...copyRow()); return; }
     if (kind === "page") { ui.shTitle.textContent = `כתוביות · ${at}`; pagePanel(it, body); return; }
     if (kind === "media" && it.approved === false) body.append(...pendingField(it.vid || it.img));
     if (kind === "bg" && it.approved === false) body.append(...pendingField(it.vid || it.img));
@@ -261,6 +267,7 @@ export function install(E) {
       if (it.amb) body.append(chips("עוצמה", AMTS, it.ambAmt || 1, (v) => { it.ambAmt = v === 1 ? undefined : v; }));
       if (!fixed) body.append(chips("מעבר", [[0, "חיתוך"], [300, "0.3 ש׳"], [1000, "1 ש׳"]], it.fade, (v) => { it.fade = v; }));
     }
+    body.append(...copyRow());
   }
 
   Object.assign(E, { find, FIXED_KINDS, movable, kindOf, onTop, select, sheet });
