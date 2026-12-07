@@ -8,8 +8,8 @@
 // Kept in localStorage: {version: 1, list, deleted: [{name, at}]}; the built-in ones (BUILTIN) show unless the user
 // saved one with the same name (that one wins) or deleted it. Synced through the studio repo as titles.json, merged by
 // name, the newest change wins (studio.js, the same idea as the motion presets).
-import { newId, EFFECTS } from "./edit.js?v=27";
-import { SOUNDS } from "./sfx.js?v=27";
+import { newId, EFFECTS } from "./edit.js";
+import { SOUNDS } from "./sfx.js";
 
 export const TITLES_FILE = "eliran-title-presets";
 const TKEY = "eliran-rec-titles";

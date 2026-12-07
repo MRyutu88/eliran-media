@@ -14,16 +14,16 @@
 // Since version 21 (seq.js): frame f = output time f/fps, which can be a hold (Eliran's held pose, take.js) or a
 // take played in another order; the scene, the clips and the sound are on the output clock, the subtitles on the take's.
 import { Muxer, StreamTarget } from "mp4-muxer";
-import { sceneOut, applyScene, outToTake, outLength, withoutPending } from "./edit.js?v=27";
-import { seqOf, outView } from "./seq.js?v=27";
-import { joinsOf } from "./joins.js?v=27";
-import { subPages } from "./subs.js?v=27";
-import { processVoice } from "./voice.js?v=27";
-import { composite, mixAudio, videoNeeds, sourceFor, releaseIdle } from "./layers.js?v=27";
-import { addMusic, duckRanges } from "./music.js?v=27";
-import { addSfx, sfxOut } from "./sfx.js?v=27";
-import { audioOf } from "./video.js?v=27";
-import { loadFonts } from "./text.js?v=27";
+import { sceneOut, applyScene, outToTake, outLength, withoutPending } from "./edit.js";
+import { seqOf, outView } from "./seq.js";
+import { joinsOf } from "./joins.js";
+import { subPages } from "./subs.js";
+import { processVoice } from "./voice.js";
+import { composite, mixAudio, videoNeeds, sourceFor, releaseIdle } from "./layers.js";
+import { addMusic, duckRanges } from "./music.js";
+import { addSfx, sfxOut } from "./sfx.js";
+import { audioOf } from "./video.js";
+import { loadFonts } from "./text.js";
 
 const PHYS_DT = 1 / 60, SETTLE = 90; // physics step; steps at the start pose before frame 0 so the hat is at rest
 const CUT_SETTLE = 30; // at a cut (version 13) the hat starts again from rest and settles at the new pose

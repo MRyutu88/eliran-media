@@ -113,11 +113,11 @@
 //              "alarm", "scratch", "glitch", "drumroll", "bleeps", "slide", "sad", "typing") or "media:<id>" = a sound
 //              file of the user's; vol 0..1.5 (default 0.8). Mixed over the voice, the clips and the music.
 // A new optional field = same version; a changed meaning = a new version (readers refuse newer versions).
-import { BG } from "./avatar.js?v=27";
-import { joinsOf } from "./joins.js?v=27";
-import { eliranAt } from "./layers.js?v=27";
-import { DEFAULT_CAT, gradColor } from "./look.js?v=27";
-import { seqOf, outView, normCuts, allCuts } from "./seq.js?v=27";
+import { BG } from "./avatar.js";
+import { joinsOf } from "./joins.js";
+import { eliranAt } from "./layers.js";
+import { DEFAULT_CAT, gradColor } from "./look.js";
+import { seqOf, outView, normCuts, allCuts, sortedT } from "./seq.js";
 
 export const EDIT_VERSION = 2;
 export const SUB_STYLE = { font: "secular", color: "#FFFDF6", hot: "#FFD23F", size: 0.075, y: 0.52, words: 4 };
@@ -360,7 +360,7 @@ const inOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2)
 const outCubic = (x) => 1 - Math.pow(1 - x, 3);
 const inCubic = (x) => x * x * x;
 const outBack = (x) => { const c = 1.6; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
-const sorted = (list) => [...list].sort((a, b) => a.t - b.t);
+const sorted = sortedT; // by .t; kept for the outView copy's lists (seq.js), a fresh sort for any other list
 
 // ---- camera -------------------------------------------------------------------------------------------------
 // A view {x, y, dist, z} for the stage (avatar.js view()). shots = stage.shots (measured on the rest pose).

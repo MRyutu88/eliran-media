@@ -4,8 +4,8 @@
 // as the music). The user's sounds are also kept in a list in localStorage (loadSounds), so they show in the picker of
 // every video on this device and the media cleanup keeps them (app.js gcMedia).
 // The editor's playback and the render use the same addSfx(), so they sound the same.
-import { seqOf } from "./seq.js?v=27";
-import { softLimit } from "./music.js?v=27";
+import { seqOf } from "./seq.js";
+import { softLimit } from "./music.js";
 
 export const SFX_VOL = 0.8;
 

@@ -9,8 +9,8 @@
 // - swap: an exit before the join and an entry from the other side after it (virtual effects, edit.js effectsAt extra).
 // - cut: a plain cut (the springs reset), as before version 19.
 // Nothing is stored here: joinsOf(edit) is computed from the edit (cached until the cuts/drops/joins/holds/order change).
-import { seqOf } from "./seq.js?v=27";
-import { newId } from "./edit.js?v=27";
+import { seqOf, memo } from "./seq.js";
+import { newId } from "./edit.js";
 
 export const JOIN_STYLES = { smooth: "חלק", angle: "זווית", swap: "יציאה וכניסה", cut: "חיתוך" };
 export const SWAP_DIRS = { lr: "יוצא שמאלה, נכנס מימין", rl: "יוצא ימינה, נכנס משמאל" };
@@ -19,12 +19,9 @@ export const BLEND_MS = 300; // the longest blend (head, body); take.js uses the
 
 const cache = new WeakMap();
 export function joinsOf(edit) {
-  const key = JSON.stringify([edit.cuts, edit.drops, edit.joins, edit.joinStyle, edit.holds, edit.order, edit.takeMs]);
-  const c = cache.get(edit);
-  if (c && c.key === key) return c.j;
-  const j = build(edit);
-  cache.set(edit, { key, j });
-  return j;
+  return memo(edit, cache.get(edit), null,
+    () => JSON.stringify([edit.cuts, edit.drops, edit.joins, edit.joinStyle, edit.holds, edit.order, edit.takeMs]),
+    () => build(edit), (c) => cache.set(edit, c), "joinsOf");
 }
 
 // The objects that own a join: the cuts and the drops still out that overlap the left-out range, and the pause points

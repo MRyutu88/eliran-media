@@ -47,6 +47,8 @@ export function gradColor(spec) {
 // The category of the whole video: the one of its opening background (null: a plain color or a picture)
 export const videoCat = (edit) => gradOf(edit?.bg0grad)?.cat || null;
 // CSS for a swatch button
+// A category's small swatch button (the text panel): its three colors, top to bottom (not gradCss's full background).
+export const swatchCss = (c) => `linear-gradient(${c.g[2]}, ${c.g[1]} 50%, ${c.g[0]})`;
 export function gradCss(spec) {
   const o = gradOf(spec);
   if (!o) return "";

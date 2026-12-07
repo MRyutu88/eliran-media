@@ -37,18 +37,47 @@ export function sectionStarts(edit) {
   return [...s].sort((a, b) => a - b);
 }
 
+// ---- revisions (page version 28, upgrade plan session 4) ----------------------------------------------------------
+// The caches of the edit (seqOf, outView, joins.js joinsOf) compare a JSON key of the lists they read, and the editor
+// asks them about 12 times a frame. So the editor's edit has a revision (track()) that moves with every possible change
+// (bump(): every input event in the editor, changed(), draw(), sheet(), undo), and while a frame is drawn (inFrame(edit),
+// from editor tick() to drawn()) a hit with an unmoved revision skips the key: a frame of playback stringifies nothing.
+// Outside a frame (event handlers that change the edit and read the sequence again, the render, the tests, Node) the
+// key is compared as before. Under test (navigator.webdriver) an in-frame hit is checked against the key too: a change
+// the revision missed throws (asynchronously; the right value is returned).
+const revs = new WeakMap();
+export function track(edit) { if (edit && typeof edit === "object" && !revs.has(edit)) revs.set(edit, 0); return edit; }
+export function bump(edit) { const r = revs.get(edit); if (r !== undefined) revs.set(edit, r + 1); }
+let frameEdit = null;
+export function inFrame(edit) { frameEdit = edit || null; }
+const VERIFY = typeof navigator !== "undefined" && !!navigator.webdriver && !globalThis.__recNoVerify; // perf_test.py measures without it
+// slot = the last {rev, dep, key, val} or undefined; dep = another cached value the result was built on (same object
+// = still valid); keyOf() -> the JSON key; make() -> the value; put(slot) stores the new slot.
+export function memo(edit, slot, dep, keyOf, make, put, where) {
+  const r = edit === frameEdit ? revs.get(edit) : undefined;
+  if (slot && slot.dep === dep && r !== undefined && slot.rev === r && !VERIFY) return slot.val;
+  const key = keyOf();
+  if (slot && slot.dep === dep && slot.key === key) { slot.rev = r; return slot.val; } // trusted again only from a frame
+  if (slot && slot.dep === dep && r !== undefined && slot.rev === r) {
+    let i = 0; // where the keys part: what changed
+    while (i < key.length && key[i] === slot.key[i]) i++;
+    const at = `${slot.key.slice(Math.max(0, i - 60), i + 40)} -> ${key.slice(Math.max(0, i - 60), i + 40)}`;
+    queueMicrotask(() => { throw new Error(`the edit changed without bump() (${where}): ${at}`); });
+  }
+  const val = make();
+  put({ rev: r, dep, key, val });
+  return val;
+}
+
 const cache = new WeakMap();
 // dur = the take's length (ms); default edit.takeMs (the editor keeps it there), else unknown (the last section runs on).
 export function seqOf(edit, dur) {
   const D = dur ?? edit?.takeMs ?? Infinity;
-  const key = JSON.stringify([edit?.cuts, edit?.drops, (edit?.joins || []).map((p) => p.t), edit?.holds, edit?.order, D]);
   let m = cache.get(edit);
   if (!m) { m = new Map(); if (edit && typeof edit === "object") cache.set(edit, m); }
-  const c = m.get(D);
-  if (c && c.key === key) return c.s;
-  const s = build(edit || {}, D);
-  m.set(D, { key, s });
-  return s;
+  return memo(edit, m.get(D), null,
+    () => JSON.stringify([edit?.cuts, edit?.drops, (edit?.joins || []).map((p) => p.t), edit?.holds, edit?.order, D]),
+    () => build(edit || {}, D), (c) => m.set(D, c), "seqOf");
 }
 
 function build(edit, D) {
@@ -212,13 +241,35 @@ export const holdById = (edit, id) => (edit.holds || []).find((h) => h.id === id
 // scene is computed there: edit.js sceneOut, layers.js composite), so a held moment lets them go on, a reordered take
 // takes its things along and the background / the shot / Eliran in or out of frame carry on in output order.
 // Cached until those lists or the sequence change. The subtitles stay on the take clock (layers.js composite opts.subT).
+// Cached per duration like seqOf (the editor asks with its take length, edit.js sceneOut with edit.takeMs: one entry
+// for both rebuilt the copies about 3 times a frame until version 28).
 const views = new WeakMap();
+// The lists of an outView copy: never changed in place (a new copy comes instead), so sortedT can keep their order.
+const viewLists = new WeakSet();
 export function outView(edit, dur) {
-  const s = seqOf(edit, dur);
-  const bg0 = Object.keys(edit).filter((k) => k.startsWith("bg0")).map((k) => [k, edit[k]]); // the start segment's fields (bg0amb, ...)
-  const key = JSON.stringify([edit.camera, edit.effects, edit.bg, edit.media, edit.texts, edit.cam0, bg0, s.outLen]);
-  const c = views.get(edit);
-  if (c && c.key === key && c.s === s) return c.v;
+  const s = seqOf(edit, dur), D = dur ?? edit?.takeMs ?? Infinity;
+  let m = views.get(edit);
+  if (!m) { m = new Map(); views.set(edit, m); }
+  const keyOf = () => {
+    const bg0 = Object.keys(edit).filter((k) => k.startsWith("bg0")).map((k) => [k, edit[k]]); // the start segment's fields (bg0amb, ...)
+    return JSON.stringify([edit.camera, edit.effects, edit.bg, edit.media, edit.texts, edit.cam0, bg0, s.outLen]);
+  };
+  const v = memo(edit, m.get(D), s, keyOf, () => buildView(edit, s), (c) => m.set(D, c), "outView");
+  if (sameRest(v, edit)) return v;
+  // A field the key does not cover was replaced (edit.subs = ..., edit.music = ...): the copy holds the old one. Until
+  // version 28 the editor's copy was rebuilt on almost every call, which hid this; now it is rebuilt here.
+  const fresh = buildView(edit, s);
+  m.set(D, { rev: undefined, dep: s, key: keyOf(), val: fresh });
+  return fresh;
+}
+// The copy's other top-level fields are the edit's own (the same objects; changes inside them show through).
+const MAPPED = new Set(["camera", "effects", "bg", "media", "texts"]);
+function sameRest(v, edit) {
+  for (const k in edit) if (!MAPPED.has(k) && v[k] !== edit[k]) return false;
+  for (const k in v) if (!MAPPED.has(k) && !(k in edit)) return false;
+  return true;
+}
+function buildView(edit, s) {
   const map = (x, len) => {
     const [a, b] = s.spanOut(x.t, x.t + (len || 0));
     return { ...x, t: a, src: x };
@@ -230,6 +281,15 @@ export function outView(edit, dur) {
     media: (edit.media || []).map((m) => { const y = map(m, m.dur); y.dur = Math.max(0, s.spanOut(m.t, m.t + m.dur)[1] - y.t); return y; }),
     texts: (edit.texts || []).map((m) => { const y = map(m, m.dur); y.dur = Math.max(0, s.spanOut(m.t, m.t + m.dur)[1] - y.t); return y; }),
   };
-  views.set(edit, { key, s, v });
+  for (const k of ["camera", "effects", "bg", "media", "texts"]) viewLists.add(v[k]);
   return v;
+}
+// list sorted by .t (a copy). The lists of an outView copy are sorted once and kept (edit.js cameraAt and co. ask every
+// frame); any other list is sorted on each call, as before.
+const sortedLists = new WeakMap();
+export function sortedT(list) {
+  if (!viewLists.has(list)) return [...list].sort((a, b) => a.t - b.t);
+  let x = sortedLists.get(list);
+  if (!x) { x = [...list].sort((a, b) => a.t - b.t); sortedLists.set(list, x); }
+  return x;
 }
