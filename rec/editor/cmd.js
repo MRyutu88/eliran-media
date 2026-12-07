@@ -62,6 +62,7 @@ export function install(E) {
     scroll(px) { if (E.S) { pause(); seekOut(E.S.o + px / E.S.k); place(); } },
     zoom(f) { if (E.S) { E.S.k = Math.min(0.3, Math.max(0.006, E.S.k * f)); draw(); } },
     undo: () => ui.undo.onclick(),
+    redo: () => ui.redo.onclick(), // session 5
     // E.S marks where a cut starts, E.S again removes from there to the playhead
     cut() {
       if (!E.S) return;
@@ -69,7 +70,7 @@ export function install(E) {
       select("cuts");
       E.S.cutA = Math.round(E.S.tv);
       draw(); sheet();
-      flash("⟦ ההתחלה סומנה. לעבור לסוף הקטע ולהקיש E.S שוב (Esc = ביטול).");
+      flash("⟦ ההתחלה סומנה. לעבור לסוף הקטע וללחוץ שוב על ✂ חתוך כאן (או S). Esc = ביטול.");
     },
     del() {
       if (!E.S) return;

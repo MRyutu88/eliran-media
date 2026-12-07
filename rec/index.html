@@ -20,14 +20,14 @@
      minutes; mixed old/new files crashed the page on "טוען…" (25.11). So every local module is loaded as file.js?v=N:
      the script below writes the import map (the CDN packages + each file in MODS -> ?v=N) and app.js?v=N is started at
      the end of the body. A new .js file of the page must be added to MODS (tests/rec/version.mjs checks it). -->
-<meta name="rec-version" content="28">
+<meta name="rec-version" content="29">
 <script>
   (function () {
     var V = document.querySelector('meta[name="rec-version"]').content;
     var MODS = ["app", "avatar", "body", "clipcore", "cuts", "desk", "edit", "editor", "fx", "joins", "layers", "look",
       "mapping", "music", "pc", "recorder", "render", "seq", "sfx", "studio", "subs", "take", "text", "ticket", "titles",
-      "tracking", "video", "voice",
-      "editor/cmd", "editor/core", "editor/helpers", "editor/p_cuts", "editor/p_library", "editor/p_markers", "editor/p_media",
+      "tracking", "ui_icons", "video", "voice",
+      "editor/cmd", "editor/core", "editor/groups", "editor/helpers", "editor/p_cuts", "editor/p_library", "editor/p_markers", "editor/p_media",
       "editor/p_music", "editor/p_scene", "editor/p_sfx", "editor/p_subs", "editor/p_takes", "editor/p_text", "editor/p_titles",
       "editor/preview", "editor/renderpanel", "editor/sheet", "editor/timeline", "editor/util"];
     var map = { imports: {
@@ -47,38 +47,72 @@
   })();
 </script>
 <style>
+  /* session 5 (docs/rec_design.md): Rubik for the UI, Karantina for the wordmark; the five group colours */
+  @font-face { font-family: Rubik; src: url(fonts/rubik-hebrew.woff2) format("woff2"); font-weight: 300 900; font-display: swap;
+               unicode-range: U+0590-05FF, U+200C-2010, U+20AA, U+25CC, U+FB1D-FB4F; }
+  @font-face { font-family: Rubik; src: url(fonts/rubik-latin.woff2) format("woff2"); font-weight: 300 900; font-display: swap; }
+  @font-face { font-family: Karantina; src: url(fonts/karantina-hebrew.woff2) format("woff2"); font-weight: 700; font-display: swap; }
   :root { --ink: #16101C; --plum: #5B2140; --card: #241a2c; --line: #3a2c45; --cream: #FFF6EE; --dim: #b9adc4;
-          --raspberry: #E8456B; --hot: #FFD23F; --ok: #A6E35A; }
+          --raspberry: #E8456B; --hot: #FFD23F; --ok: #A6E35A;
+          --g-takes: #6C9BF2; --g-eliran: #C77DFF; --g-text: #FFD23F; --g-media: #FF5D8F; --g-fx: #FF9F5A; --g-sound: #3DD9C9; }
+  svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+          flex: none; vertical-align: middle; }
+  .ib { display: inline-flex; align-items: center; justify-content: center; padding: 0; width: 42px; height: 42px; flex: none;
+        background: transparent; border-radius: 12px; }
+  .ib svg.i { width: 22px; height: 22px; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   [hidden] { display: none !important; }
   html, body { margin: 0; height: 100%; background: var(--ink); color: var(--cream);
-               font: 16px/1.4 system-ui, "Segoe UI", Arial, sans-serif; overscroll-behavior: none; }
+               font: 16px/1.4 Rubik, system-ui, "Segoe UI", Arial, sans-serif; overscroll-behavior: none; }
   body { display: flex; flex-direction: column; height: 100dvh; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
   header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; min-height: 40px; }
-  header h1 { font-size: 17px; margin: 0; font-weight: 700; white-space: nowrap; }
-  #fps { margin-inline-start: auto; direction: ltr; font: 11px/1.3 ui-monospace, Consolas, monospace; color: var(--dim);
+  header h1 { font: 700 30px/1 Karantina, Rubik, sans-serif; margin: 0; white-space: nowrap; flex: 1; }
+  header { position: relative; }
+  /* the ☰ menu of the live screen and the ⋯ menu of the editor */
+  .menu { position: absolute; top: calc(100% + 2px); inset-inline-end: 8px; z-index: 9; min-width: 220px; display: flex; flex-direction: column;
+          gap: 2px; padding: 6px; background: #1e1626; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 12px 32px rgba(0,0,0,.5); }
+  .menu > button { display: flex; align-items: center; gap: 10px; text-align: start; background: transparent; padding: 11px 12px; font-size: 15px; }
+  .menu > button:hover { background: var(--card); }
+  .menu-zoom { display: flex; align-items: center; gap: 6px; padding: 4px 12px; font-size: 15px; }
+  .menu-zoom span { flex: 1; display: flex; align-items: center; gap: 10px; }
+  .menu-zoom button { padding: 6px 14px; }
+  #fps { direction: ltr; font: 11px/1.3 ui-monospace, Consolas, monospace; color: var(--dim);
          overflow: hidden; text-overflow: ellipsis; min-width: 0;
          background: var(--card); border-radius: 8px; padding: 3px 8px; white-space: nowrap; }
-  #to-news { flex: none; color: var(--cream); text-decoration: none; font-size: 13px; background: var(--card); border-radius: 8px; padding: 4px 9px; white-space: nowrap; }
+  #to-news { flex: none; color: var(--cream); text-decoration: none; font-size: 14px; font-weight: 600; border: 1.5px solid var(--line);
+             border-radius: 999px; padding: 5px 14px; white-space: nowrap; }
   #fps b { color: var(--cream); font-weight: 600; }
   #fps .warn { color: var(--hot); } #fps .bad { color: var(--raspberry); }
   .stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; position: relative; padding: 0 8px; }
-  #view, #ed-comp { height: 100%; max-width: 100%; aspect-ratio: 9 / 16; border-radius: 14px; background: var(--plum); display: block; }
+  /* the frame is the canvas' own box, so the corner controls sit on the picture */
+  .frame { position: relative; height: 100%; max-width: 100%; aspect-ratio: 9 / 16; }
+  #view, #ed-comp { width: 100%; height: 100%; border-radius: 14px; background: var(--plum); display: block; }
+  .corners { position: absolute; top: 10px; inset-inline: 10px; display: flex; justify-content: space-between; align-items: flex-start;
+             pointer-events: none; z-index: 2; }
+  .corners > * { pointer-events: auto; }
+  .seg { display: flex; background: rgba(22,16,28,.55); border-radius: 12px; padding: 3px; gap: 2px; }
+  .seg button { padding: 6px 14px; font-size: 14px; background: transparent; border-radius: 9px; color: var(--dim); }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--cream); font-weight: 700; }
+  .corner-btns { display: flex; gap: 6px; }
+  .corner-btns .ib { width: 38px; height: 38px; background: rgba(22,16,28,.55); color: var(--dim); }
+  .corner-btns .ib[aria-pressed="true"] { color: var(--hot); box-shadow: inset 0 0 0 1.5px var(--hot); }
+  body.editing .corners, body.editing #rec-ctl { display: none; }
+  #rec-ctl { position: absolute; bottom: 12px; inset-inline: 0; display: flex; justify-content: center; z-index: 2; }
+  #rec-ctl button { padding: 7px 14px; font-size: 14px; background: rgba(22,16,28,.7); border: 1px solid var(--line); }
   /* editing: the WebGL canvas renders hidden (transparent clear) and #ed-comp shows it with the 2D layers (layers.js) */
   #ed-comp { display: none; touch-action: none; }
   body.editing #view { display: none; }
   body.editing #ed-comp { display: block; }
   body.editing .stage { touch-action: none; }
-  #cam { position: absolute; top: 8px; inset-inline-end: 16px; width: 26%; max-width: 140px; border-radius: 10px;
+  #cam { position: absolute; top: 62px; inset-inline-end: 18px; width: 26%; max-width: 140px; border-radius: 10px;
          transform: scaleX(-1); border: 2px solid var(--line); background: #000; }
-  #rec-dot { position: absolute; top: 14px; inset-inline-start: 18px; background: var(--raspberry); color: #fff; font-weight: 700;
-             border-radius: 999px; padding: 4px 12px; font-size: 15px; }
+  #rec-dot { position: absolute; top: 58px; inset-inline: 0; margin: 0 auto; width: max-content; background: var(--raspberry); color: #fff;
+             font-weight: 700; border-radius: 999px; padding: 4px 12px; font-size: 15px; z-index: 2; }
   #rec-dot.paused { background: var(--card); color: var(--cream); border: 2px solid var(--raspberry); }
   /* version 19: the ghost (the last kept frame, to line up with while paused) and the 3-2-1 count */
-  #rec-ghost { position: absolute; pointer-events: none; opacity: .35; border-radius: 14px; mix-blend-mode: screen; }
+  #rec-ghost { position: absolute; inset: 0; pointer-events: none; opacity: .35; border-radius: 14px; mix-blend-mode: screen; }
   #rec-count { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; cursor: pointer;
                font-size: 140px; font-weight: 800; color: var(--cream); text-shadow: 0 4px 24px rgba(0,0,0,.6); }
-  #rec-ctl button { flex: 1; }
   /* version 21: "🎙 הקלט מחדש" from the editor: which take is recorded again */
   #redo-bar { display: flex; gap: 8px; align-items: center; background: rgba(108,155,242,.16); border: 1px solid #6C9BF2;
               border-radius: 12px; padding: 8px 10px; font-size: 14px; }
@@ -89,6 +123,27 @@
             border-radius: 12px; padding: 10px 12px; font-size: 15px; }
   #status.bad { color: var(--raspberry); }
   .controls { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 10px; }
+  /* the live row: הקלטות · record · כייל (while recording: השהה · stop · שוב) */
+  .live-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; }
+  .live-row .side { display: flex; justify-content: center; visibility: hidden; }
+  body.ready .live-row .side { visibility: visible; }
+  .live-row .mid { display: flex; flex-direction: column; align-items: center; }
+  .live-row .mid .main:not(#record) { font-size: 16px; padding: 13px 16px; }
+  .tile { display: flex; flex-direction: column; align-items: center; gap: 3px; background: transparent; padding: 6px 8px; font-size: 14px;
+          color: var(--cream); min-width: 72px; }
+  .live-row .tile svg.i { width: 24px; height: 24px; box-sizing: content-box; padding: 13px; background: var(--card); border-radius: 14px; }
+  .tile small { color: var(--dim); font-size: 12px; min-height: 1em; }
+  .tile small:empty { display: none; }
+  #record { display: flex; flex-direction: column; align-items: center; gap: 6px; background: transparent; color: var(--cream); padding: 0;
+            font-size: 13px; font-weight: 600; }
+  #record::before { content: ""; width: 64px; height: 64px; border-radius: 50%; background: var(--raspberry);
+                    box-shadow: 0 0 0 5px var(--ink), 0 0 0 9px var(--cream); margin: 9px; transition: border-radius .15s, transform .15s; }
+  #record.rec { background: transparent; }
+  #record.rec::before { border-radius: 14px; transform: scale(.6); }
+  body:not(.recording) #rec-pause, body:not(.recording) #rec-retake, body.recording #takes-btn, body.recording #calib { display: none; }
+  #rec-pause, #rec-retake { min-width: 86px; padding: 12px 10px; background: var(--card); border-radius: 14px; font-size: 15px; }
+  #rec-pause.main { background: var(--hot); color: var(--ink); font-size: 15px; padding: 12px 10px; }
+  #mic-retry { align-self: center; padding: 8px 14px; font-size: 14px; }
   button, .btn { font: inherit; border: 0; border-radius: 12px; padding: 13px 14px; cursor: pointer; text-align: center;
                  text-decoration: none; color: var(--cream); background: var(--card); }
   button:disabled { opacity: .45; }
@@ -101,7 +156,7 @@
   .chips button[aria-pressed="true"] { background: var(--card); border-color: var(--hot); }
   .hint { color: var(--dim); font-size: 14px; margin: 0; text-align: center; }
   /* the prompter of a Newsroom ticket (ticket.js, version 17): near the front camera, never in the video */
-  #prompter { position: absolute; top: 46px; inset-inline: 16px; max-height: calc(60% - 46px); display: flex; flex-direction: column;
+  #prompter { position: absolute; top: 96px; inset-inline: 16px; max-height: calc(60% - 46px); display: flex; flex-direction: column;
               background: rgba(22,16,28,.78); border-radius: 12px; z-index: 1; overflow: hidden; }
   .pr-bar { display: flex; align-items: center; gap: 4px; padding: 4px 6px; }
   .pr-bar b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--dim); padding-inline-start: 6px; }
@@ -166,22 +221,61 @@
   /* replay bar */
   #replay-bar { display: flex; flex-direction: column; gap: 8px; }
   #rp-title { margin: 0; text-align: center; font-weight: 600; }
-  /* editor (editor.js): Eliran on top, five strips, the panel of the selected block */
-  body.editing .controls, body.editing #cam, body.editing #status:empty { display: none; }
-  #editor { padding: 6px 10px 10px; display: flex; flex-direction: column; gap: 8px; }
-  .ed-bar { display: flex; align-items: center; gap: 6px; }
-  .ed-bar button { padding: 8px 12px; font-size: 15px; }
-  #ed-play { background: var(--hot); color: var(--ink); font-weight: 700; min-width: 52px; }
-  #ed-time { white-space: nowrap; direction: ltr; font: 13px ui-monospace, Consolas, monospace; color: var(--dim); }
-  #ed-title { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
-  #ed-tl { position: relative; height: 220px; overflow: hidden; background: #110c16; border-radius: 10px; touch-action: none;
-           user-select: none; -webkit-user-select: none; }
+  /* editor (editor.js; session 5 = option A of docs/rec_design.md): top bar, Eliran, transport, the timeline in groups,
+     the group bar at the bottom (a tap opens its tray), the item panel as a sheet over the timeline */
+  body.editing .controls, body.editing #cam, body.editing #status:empty, body.editing #menu-btn { display: none; }
+  #editor { padding: 0 10px; display: flex; flex-direction: column; gap: 6px; position: relative; flex: none; }
+  #ed-tl { order: 1; } #ed-tray { order: 2; } #ed-groups { order: 3; } /* phone: the strips, then the tray, the bar at the bottom */
+  .ed-bar { display: flex; align-items: center; gap: 2px; position: relative; }
+  #ed-render { flex: none; padding: 9px 20px; font-size: 16px; border-radius: 999px; }
+  .ed-transport { display: flex; align-items: center; gap: 10px; }
+  #ed-play { width: 48px; height: 48px; padding: 0; border-radius: 50%; background: var(--hot); color: var(--ink); flex: none;
+             display: inline-flex; align-items: center; justify-content: center; }
+  #ed-play svg.i { width: 22px; height: 22px; }
+  #ed-play svg.i.fill { fill: currentColor; stroke: none; }
+  #ed-time { white-space: nowrap; direction: ltr; font: 600 15px Rubik, system-ui, sans-serif; color: var(--cream); flex: 1; text-align: end; }
+  #ed-time small { color: var(--dim); font-weight: 400; }
+  .ed-cut { display: inline-flex; align-items: center; gap: 8px; padding: 9px 16px; border-radius: 999px; background: transparent;
+            border: 1.5px solid var(--line); font-size: 15px; font-weight: 600; flex: none; }
+  .ed-cut[aria-pressed="true"] { border-color: var(--raspberry); color: var(--raspberry); }
+  #ed-title { font-weight: 700; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+  /* the group bar and its tray */
+  #ed-groups { display: flex; justify-content: space-around; border-top: 1px solid var(--line); margin: 0 -10px;
+               padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); background: var(--ink); }
+  #ed-groups button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px; background: transparent;
+                      font-size: 13px; color: var(--dim); flex: 1; border-radius: 12px; }
+  #ed-groups button svg.i { width: 24px; height: 24px; padding: 5px 9px; box-sizing: content-box; border-radius: 10px; }
+  #ed-groups button[aria-expanded="true"] { color: var(--cream); font-weight: 700; }
+  [data-g="eliran"] { --g: var(--g-eliran); } [data-g="text"] { --g: var(--g-text); } [data-g="media"] { --g: var(--g-media); }
+  [data-g="fx"] { --g: var(--g-fx); } [data-g="sound"] { --g: var(--g-sound); } [data-g="takes"] { --g: var(--g-takes); }
+  #ed-groups button svg.i, #ed-tray .tile svg.i { color: var(--g); }
+  #ed-groups button[aria-expanded="true"] svg.i { background: color-mix(in srgb, var(--g) 22%, transparent); }
+  #ed-tray { background: var(--card); border-radius: 16px 16px 0 0; margin: 0 -10px; padding: 10px 12px 8px; display: flex; flex-direction: column; gap: 8px; }
+  #ed-tray-h { margin: 0; font-size: 14px; color: var(--dim); display: flex; align-items: center; gap: 6px; }
+  #ed-tray-h svg.i { color: var(--g); }
+  #ed-tray .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  #ed-tray .tile { background: rgba(255,246,238,.04); border-radius: 14px; padding: 10px 6px; gap: 4px; min-width: 0; }
+  #ed-tray .tile svg.i { width: 24px; height: 24px; padding: 10px; box-sizing: content-box; border-radius: 12px;
+                         background: color-mix(in srgb, var(--g) 18%, transparent); }
+  #ed-tray .tile b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  #ed-tray .tile small { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  #ed-tray .tiles > .tile { display: none; }
+  #ed-tray[data-g="eliran"] .tile[data-g="eliran"], #ed-tray[data-g="text"] .tile[data-g="text"], #ed-tray[data-g="media"] .tile[data-g="media"],
+  #ed-tray[data-g="fx"] .tile[data-g="fx"], #ed-tray[data-g="sound"] .tile[data-g="sound"] { display: flex; }
+  #ed-tl { position: relative; height: 140px; overflow: hidden; background: #110c16; border-radius: 12px; touch-action: none;
+           user-select: none; -webkit-user-select: none; flex: none; }
+  /* the gutter: one icon per group (icon + name on a computer) over the start of the strips */
+  #ed-gutter { position: absolute; top: 0; bottom: 0; right: 0; width: 30px; z-index: 2; pointer-events: none; }
+  #ed-gutter .gut { position: absolute; right: 0; left: 0; display: flex; align-items: center; justify-content: center; gap: 5px;
+                    color: var(--g); background: color-mix(in srgb, var(--g) 16%, #110c16); border-radius: 0 8px 8px 0; font-size: 12px; font-weight: 600; }
+  #ed-gutter .gut svg.i { width: 18px; height: 18px; }
+  #ed-gutter .gut span { display: none; }
   #ed-content { position: absolute; top: 0; bottom: 0; right: 50%; will-change: transform; z-index: 1; }
   .ed-ruler { position: absolute; top: 0; height: 18px; left: 0; right: 0; }
   .ed-ruler span { position: absolute; top: 0; height: 18px; border-right: 1px solid var(--line); padding-right: 3px;
                    font: 10px/18px ui-monospace, Consolas, monospace; color: var(--dim); direction: ltr; }
   .ed-ruler span.half { height: 6px; }
-  .ed-row { position: absolute; left: 0; right: 0; height: 23px; background: rgba(58,44,69,.45); border-radius: 6px; }
+  .ed-row { position: absolute; left: 0; right: 0; height: 23px; background: color-mix(in srgb, var(--g, #3a2c45) 9%, transparent); border-radius: 6px; }
   .it { position: absolute; top: 2px; bottom: 2px; border-radius: 6px; font-size: 12px; line-height: 19px; padding: 0 6px;
         overflow: hidden; white-space: nowrap; color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); }
   .it.sel { outline: 2px solid var(--hot); outline-offset: 1px; z-index: 2; }
@@ -191,9 +285,6 @@
   .ed-val { font: 12px ui-monospace, Consolas, monospace; color: var(--cream); min-width: 44px; text-align: center; direction: ltr; }
   p.ed-warn { margin: 0; }
   .ed-warn { font-size: 12px; color: var(--raspberry); font-weight: 700; align-self: center; }
-  /* the strip names sit under the blocks (shown where a strip is empty) */
-  .ed-names { position: absolute; top: 18px; right: 6px; pointer-events: none; display: flex; flex-direction: column; z-index: 0; }
-  .ed-names span { height: 25px; line-height: 23px; font-size: 10px; color: var(--dim); }
   /* version 13: cut marks on the ruler, the part being marked for a cut, pending clips, blocks inside a cut */
   .it.cutmark { top: 0; bottom: auto; height: 18px; width: 22px; padding: 0; line-height: 18px; text-align: center; font-size: 12px;
                 background: var(--raspberry); color: #fff; border-radius: 9px; z-index: 2; }
@@ -201,6 +292,11 @@
   .it.cutmark.dropmark { background: var(--hot); color: #16101C; }
   .it.cutmark.dropmark.off { opacity: .5; }
   .it.cutmark.joinmark { background: var(--card); color: var(--cream); border: 1px solid var(--cream); }
+  /* session 5: the markers are pins on the ruler (tap = the marker's panel) */
+  .it.pinmark { top: 0; bottom: auto; height: 18px; width: 20px; padding: 0; display: flex; align-items: center; justify-content: center;
+                background: transparent; color: var(--hot); box-shadow: none; z-index: 2; }
+  .it.pinmark svg.i { width: 16px; height: 16px; }
+  .it.pinmark.sel { outline-offset: 0; border-radius: 4px; }
   .ed-range { position: absolute; top: 18px; bottom: 0; background: rgba(232,69,107,.28); border-inline: 2px solid var(--raspberry);
               pointer-events: none; z-index: 1; }
   .it.pending { background-image: repeating-linear-gradient(135deg, rgba(255,210,63,.55) 0 6px, transparent 6px 12px) !important;
@@ -223,15 +319,7 @@
   .ed-word { font: 16px system-ui, sans-serif; background: #110c16; color: var(--cream); border: 1px solid var(--line);
              border-radius: 8px; padding: 6px 8px; min-width: 2.5em; }
   .ed-word:focus { outline: 2px solid var(--hot); }
-  #ed-add2 { gap: 6px; }
-  #ed-add2 button { padding: 9px 1px; font-size: 13px; white-space: nowrap; }
-  /* version 16: the music strip only when there is music; the studio's clips in the "📚 מדיה" panel */
-  #ed-tl.has-music { height: 245px; }
-  #ed-tl:not(.has-music) .ed-names span.music { display: none; }
-  /* version 23: the sound effects strip (only when there are sounds) and the title presets */
-  #ed-tl.has-sfx { height: 245px; }
-  #ed-tl.has-sfx.has-music { height: 270px; }
-  #ed-tl:not(.has-sfx) .ed-names span.sfx { display: none; }
+  /* the title presets, the studio's clips in the "מדיה" panel */
   .ed-titles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
   .ed-tpl { display: flex; flex-direction: column; align-items: stretch; gap: 2px; text-align: start; padding: 8px 10px; }
   .ed-tpl b { font-size: 20px; line-height: 1.15; color: var(--cream); }
@@ -241,11 +329,22 @@
   .ed-clip { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--line); padding-top: 6px; }
   .ed-clip b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #ed-head { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; background: var(--raspberry); pointer-events: none; z-index: 3; }
-  #ed-sheet { background: var(--card); border-radius: 12px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
-              max-height: 34vh; overflow-y: auto; }
-  .ed-sh-top { display: flex; align-items: center; gap: 6px; }
-  .ed-sh-top b { flex: 1; }
-  .ed-sh-top button { padding: 6px 10px; font-size: 14px; background: transparent; border: 1px solid var(--line); }
+  /* the item panel: one shape for every kind (group icon, kind, time; הזז לסמן · מחק · סיום). Phone: a sheet in the
+     group bar's place under the strips (the preview shrinks), so the playhead can still be moved while it is open
+     (a cut's end, "הזז לסמן"); the sketch had it over the strips (docs/rec_design.md) */
+  #ed-sheet { order: 4; z-index: 1; background: var(--card); border-radius: 18px 18px 0 0; margin: 0 -10px;
+              padding: 10px 12px calc(12px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px;
+              max-height: 44dvh; overflow-y: auto; box-shadow: 0 -10px 30px rgba(0,0,0,.45); }
+  #editor:has(#ed-sheet:not([hidden])) #ed-groups { display: none; }
+  .ed-sh-top { display: flex; align-items: center; gap: 4px; position: sticky; top: -10px; background: var(--card); z-index: 1; padding: 2px 0 6px; }
+  .ed-sh-top b { flex: 1; min-width: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gi { width: 34px; height: 34px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; flex: none;
+        color: var(--g, var(--cream)); background: color-mix(in srgb, var(--g, #3a2c45) 20%, transparent); }
+  .ed-sh-top button { display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px; font-size: 14px; background: transparent; flex: none; }
+  .ed-sh-top button span { display: none; }
+  #ed-sh-del { color: var(--raspberry); }
+  #ed-sh-ok { background: rgba(255,246,238,.08); border-radius: 999px; padding: 8px 14px; }
+  #ed-sh-ok span { display: inline; }
   .ed-field { display: flex; align-items: center; gap: 8px; }
   .ed-field .chips { justify-content: flex-start; flex: 1; }
   .ed-field .chips button { padding: 6px 10px; }
@@ -258,8 +357,6 @@
   .ed-swatches { display: flex; flex-wrap: wrap; gap: 6px; }
   .ed-swatches .sw { width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 2px solid var(--line); }
   .ed-swatches .sw[aria-pressed="true"] { border-color: var(--hot); box-shadow: 0 0 0 2px var(--ink) inset; }
-  #ed-add { gap: 6px; }
-  #ed-add button { padding: 11px 2px; font-size: 14px; white-space: nowrap; }
   .ed-text { flex: 1; font: 16px/1.35 system-ui, sans-serif; background: #110c16; color: var(--cream); border: 1px solid var(--line);
              border-radius: 10px; padding: 8px 10px; resize: vertical; min-height: 48px; }
   .ed-text:focus { outline: 2px solid var(--hot); outline-offset: 0; }
@@ -316,15 +413,14 @@
   /* ---- a computer (version 18, studio plan session 7): from 1024px wide. Elements that only a computer shows are hidden
      above the query. Eliran in a full-height column on the right; in the editor the panel of the selected block above
      the wide timeline (the user picked this from two sketches, 06.12). Keys, wheel and drag-drop: desk.js. */
-  #ed-adds { display: contents; }
   #ed-empty, #devices, #takes-import { display: none; }
+  @media (max-width: 1023px) { body.editing > header { display: none; } body.editing .stage { padding-top: 4px; } }
   @media (min-width: 1024px) {
     header { padding: 10px 16px; }
     body { display: grid; grid-template-columns: auto 360px; grid-template-rows: auto minmax(0, 1fr); justify-content: center;
            column-gap: 24px; padding-bottom: 14px; }
     header { grid-column: 1 / -1; }
     .stage { grid-column: 1; grid-row: 2; width: min(calc((100dvh - 74px) * 9 / 16), calc(100vw - 420px)); padding: 0; }
-    #view, #ed-comp { height: auto; width: auto; max-height: 100%; max-width: 100%; }
     .controls { grid-column: 2; grid-row: 2; justify-content: center; padding: 0; gap: 14px; min-height: 0; overflow-y: auto; }
     .chips { justify-content: flex-start; }
     #devices:not([hidden]) { display: flex; flex-direction: column; gap: 8px; }
@@ -334,18 +430,41 @@
     button:hover:not(:disabled) { filter: brightness(1.14); }
     :focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
 
+    .stage .frame { height: auto; width: 100%; max-height: 100%; }
+    .live-row { gap: 18px; }
+    /* the editor: top bar, the item panel (or the shortcuts), transport + the five groups, the tray, the wide timeline */
     body.editing { grid-template-columns: auto minmax(0, 1fr); justify-content: stretch; column-gap: 14px; padding: 0 14px 12px; }
     body.editing header { padding-inline: 0; }
     body.editing .stage { width: min(calc((100dvh - 70px) * 9 / 16), 40vw); }
     body.editing #editor { grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; padding: 0; display: grid; gap: 8px;
-      grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto minmax(0, 1fr) auto auto;
-      grid-template-areas: "bar foot" "pending pending" "panel panel" "tl tl" "adds adds"; }
+      grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto auto auto;
+      grid-template-areas: "bar bar" "pending pending" "panel panel" "transport groups" "tray tray" "tl tl"; }
     .ed-bar { grid-area: bar; }
-    #ed-foot { grid-area: foot; }
-    #ed-foot button { flex: none; padding: 8px 16px; font-size: 15px; }
     #ed-pending { grid-area: pending; }
-    #ed-sheet, #ed-empty { grid-area: panel; min-height: 0; max-height: none; overflow-y: auto; padding: 14px 18px; }
+    .ed-transport { grid-area: transport; }
+    #ed-time { flex: none; }
+    #ed-groups { grid-area: groups; justify-content: flex-start; gap: 6px; border: 0; margin: 0; padding: 0; background: none; flex-wrap: wrap; align-items: center; }
+    #ed-groups button { flex: none; flex-direction: row; gap: 6px; padding: 8px 14px; font-size: 14px; color: var(--cream); border-radius: 999px;
+                        background: color-mix(in srgb, var(--g) 14%, transparent); }
+    #ed-groups button svg.i { width: 18px; height: 18px; padding: 0; background: none !important; }
+    #ed-groups button[aria-expanded="true"] { box-shadow: inset 0 0 0 1.5px var(--g); }
+    #ed-tray { grid-area: tray; margin: 0; border-radius: 14px; flex-direction: row; align-items: center; padding: 8px 10px; }
+    #ed-tray-h { flex: none; }
+    #ed-tray .tiles { display: flex; flex-wrap: wrap; gap: 6px; }
+    #ed-tray .tile { flex-direction: row; padding: 6px 12px 6px 8px; gap: 8px; }
+    #ed-tray .tile svg.i { padding: 6px; width: 18px; height: 18px; }
+    #ed-tray .tile small { display: none; }
+    #ed-tl { grid-area: tl; }
+    #ed-gutter { width: 92px; }
+    #ed-gutter .gut { justify-content: flex-start; padding-inline-start: 10px; }
+    #ed-gutter .gut span { display: inline; }
+    #ed-sheet, #ed-empty { grid-area: panel; position: static; min-height: 0; max-height: none; overflow-y: auto; padding: 14px 18px;
+                           border-radius: 14px; box-shadow: none; margin: 0; }
+    #editor:has(#ed-sheet:not([hidden])) #ed-groups { display: flex; }
     #ed-sheet { gap: 10px; }
+    .ed-sh-top { top: -14px; }
+    .ed-sh-top button span { display: inline; }
+    .ed-sh-top button:not(#ed-sh-ok) { border: 1px solid var(--line); border-radius: 10px; }
     #ed-sh-body { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 760px; }
     #ed-sheet:not([hidden]) > * { flex-shrink: 0; }
     #ed-sheet[hidden] + #ed-empty { display: flex; flex-direction: column; gap: 10px; color: var(--dim); font-size: 14px;
@@ -355,15 +474,6 @@
     #ed-empty dd { margin: 0; }
     kbd { display: inline-block; min-width: 1.8em; text-align: center; font: 12px ui-monospace, Consolas, monospace; color: var(--cream);
           background: #110c16; border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
-    #ed-tl { grid-area: tl; }
-    #ed-adds { grid-area: adds; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
-    #ed-add[hidden], #ed-add2[hidden] { display: flex !important; } /* the phone hides them under an open panel */
-    @media (max-width: 1279px) { /* a narrow window: close/render get their own row, so the take's name and "saved" stay */
-      body.editing #editor { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto auto auto;
-        grid-template-areas: "bar" "pending" "panel" "tl" "adds" "foot"; }
-      #ed-foot { justify-content: flex-end; }
-    }
-    #ed-add button, #ed-add2 button { flex: none; padding: 9px 11px; font-size: 14px; }
 
     /* sheets over the page: a readable column, the settings beside Eliran */
     #takes, #studio, #result { padding-inline: max(12px, calc(50% - 380px)); }
@@ -384,15 +494,37 @@
 <body>
 <header>
   <h1>אלירן · הקלטה</h1>
-  <div id="fps" aria-live="off">—</div>
-  <a id="to-news" href="https://claude.ai/artifact/REDeSUUDMGMzFFJ9aECQV5" target="_blank" rel="noopener" aria-label="חדר החדשות">📰 חדשות</a>
+  <div id="fps" aria-live="off" hidden>—</div>
+  <a id="to-news" href="https://claude.ai/artifact/REDeSUUDMGMzFFJ9aECQV5" target="_blank" rel="noopener" aria-label="חדר החדשות">חדשות</a>
+  <button id="menu-btn" class="ib" aria-label="תפריט" aria-expanded="false" aria-controls="live-menu"><i data-i="menu"></i></button>
+  <div id="live-menu" class="menu" hidden>
+    <button id="set-btn"><i data-i="gear"></i>הגדרות</button>
+    <button id="studio-btn"><i data-i="wand"></i>סטודיו</button>
+    <button id="swap"><i data-i="eliran"></i>החלף מודל</button>
+    <button id="install" hidden><i data-i="upload"></i>להתקין כאפליקציה</button>
+  </div>
 </header>
 
 <div class="stage">
-  <canvas id="view" width="720" height="1280"></canvas>
-  <canvas id="ed-comp" width="720" height="1280"></canvas>
+  <div class="frame">
+    <canvas id="view" width="720" height="1280"></canvas>
+    <canvas id="ed-comp" width="720" height="1280"></canvas>
+    <canvas id="rec-ghost" width="720" height="1280" hidden></canvas>
+    <!-- session 5: framing and the two toggles on the stage corners (they were chips under it) -->
+    <div id="chips" class="corners" hidden>
+      <div class="seg" role="group" aria-label="מסגרת">
+        <button id="f-body" aria-pressed="true">מלא</button><button id="f-close" aria-pressed="false">קרוב</button>
+      </div>
+      <div class="corner-btns">
+        <button id="t-mirror" class="ib" aria-pressed="true" aria-label="מראה" title="מראה"><i data-i="mirror"></i></button>
+        <button id="t-cam" class="ib" aria-pressed="false" aria-label="הצג מצלמה" title="הצג מצלמה"><i data-i="camera"></i></button>
+      </div>
+    </div>
+    <div id="rec-ctl" hidden>
+      <button id="rec-ghost-btn" hidden aria-pressed="true" title="הפריים האחרון שנשמר, שקוף, כדי לחזור לאותה תנוחה">👻 רוח ✓</button>
+    </div>
+  </div>
   <video id="cam" playsinline muted hidden></video>
-  <canvas id="rec-ghost" width="720" height="1280" hidden></canvas>
   <div id="rec-dot" hidden>● 0:00</div>
   <div id="rec-count" hidden aria-live="assertive" title="לחיצה = מתחילים עכשיו"></div>
   <div id="prompter" hidden>
@@ -404,14 +536,22 @@
 
 <div class="controls">
   <input id="pick-input" type="file" accept=".vrm,model/gltf-binary,application/octet-stream">
-  <button id="pick" class="main" hidden>בחר קובץ VRM מהטלפון</button>
-  <button id="start" class="main" hidden>הפעל מצלמה ומיקרופון</button>
-  <button id="record" class="main" hidden>● התחל הקלטה</button>
   <div id="redo-bar" hidden><span id="redo-text"></span><button id="redo-cancel">✕ ביטול</button></div>
-  <div id="rec-ctl" class="row" hidden>
-    <button id="rec-pause">⏸ השהה</button>
-    <button id="rec-retake" hidden title="מוחק את הקטע האחרון (נשאר לשחזור בעורך) ומקליט אותו שוב">↺ שוב</button>
-    <button id="rec-ghost-btn" hidden aria-pressed="true" title="הפריים האחרון שנשמר, שקוף, כדי לחזור לאותה תנוחה">👻 רוח ✓</button>
+  <!-- session 5: three buttons under the stage: הקלטות · record · כייל; while recording: השהה · stop · שוב -->
+  <div class="live-row">
+    <div class="side">
+      <button id="takes-btn" class="tile"><i data-i="film"></i><span>הקלטות</span><small id="takes-n"></small></button>
+      <button id="rec-pause" class="tile">⏸ השהה</button>
+    </div>
+    <div class="mid">
+      <button id="pick" class="main" hidden>בחר קובץ VRM מהטלפון</button>
+      <button id="start" class="main" hidden>הפעל מצלמה ומיקרופון</button>
+      <button id="record" class="main" hidden>התחל הקלטה</button>
+    </div>
+    <div class="side">
+      <button id="calib" class="tile" title="כייל: פנים רגילות מול המצלמה"><i data-i="target"></i><span>כייל</span></button>
+      <button id="rec-retake" class="tile" hidden title="מוחק את הקטע האחרון (נשאר לשחזור בעורך) ומקליט אותו שוב">↺ שוב</button>
+    </div>
   </div>
   <div id="replay-bar" hidden>
     <p id="rp-title">▶ מנגן מחדש</p>
@@ -423,19 +563,7 @@
       <button id="rp-stop">■ חזרה למצלמה</button>
     </div>
   </div>
-  <div id="chips" class="chips" hidden>
-    <button id="t-mirror" aria-pressed="true">מראה</button>
-    <button id="t-cam" aria-pressed="false">הצג מצלמה</button>
-    <button id="f-body" aria-pressed="true">מלא</button>
-    <button id="f-close" aria-pressed="false">קרוב</button>
-    <button id="mic-retry" hidden>🎤 לנסות מיקרופון שוב</button>
-    <button id="calib">כייל (פנים רגילות)</button>
-    <button id="set-btn">⚙ הגדרות</button>
-    <button id="takes-btn">🎞 הקלטות</button>
-    <button id="studio-btn">🎬 סטודיו</button>
-    <button id="swap">החלף מודל</button>
-    <button id="install" hidden>💻 להתקין כאפליקציה</button>
-  </div>
+  <button id="mic-retry" hidden>🎤 לנסות מיקרופון שוב</button>
   <div id="devices" hidden>
     <label>📷 <select id="cam-sel" aria-label="מצלמה"></select></label>
     <label>🎤 <select id="mic-sel" aria-label="מיקרופון"></select></label>
@@ -443,70 +571,83 @@
   <p id="hint" class="hint" hidden></p>
 </div>
 
+<!-- The editor (session 5 of docs/upgrade_plan.md, option A of docs/rec_design.md): top bar, transport row, the
+     timeline in five groups, and the group bar (phone: at the bottom, a tap opens its tray; computer: beside play). -->
 <div id="editor" hidden>
   <div class="ed-bar">
-    <button id="ed-play" aria-label="נגן">▶</button>
-    <span id="ed-time">0:00.0</span>
+    <button id="ed-close" class="ib" aria-label="סגור (הכל נשמר)" title="סגור. הכל נשמר"><i data-i="x"></i></button>
     <div class="ed-name"><span id="ed-title"></span><span id="ed-saved" aria-live="polite"></span></div>
-    <button id="ed-undo" aria-label="בטל פעולה">↶</button>
-    <button id="ed-zout" aria-label="הקטן ציר זמן">−</button>
-    <button id="ed-zin" aria-label="הגדל ציר זמן">+</button>
-    <button id="ed-set" aria-label="הגדרות">⚙</button>
+    <button id="ed-undo" class="ib" aria-label="בטל פעולה" title="בטל (Ctrl+Z)"><i data-i="undo"></i></button>
+    <button id="ed-redo" class="ib" aria-label="בצע שוב" title="בצע שוב (Ctrl+Shift+Z)" disabled><i data-i="redo"></i></button>
+    <button id="ed-more" class="ib" aria-label="עוד" aria-expanded="false" aria-controls="ed-menu"><i data-i="more"></i></button>
+    <button id="ed-render" class="main">רנדר</button>
+    <div id="ed-menu" class="menu" hidden>
+      <button id="ed-edit-me"><i data-i="wand"></i>✨ ערוך לי (בסטודיו)</button>
+      <div class="menu-zoom"><span><i data-i="zoom"></i>זום בציר</span><button id="ed-zout" aria-label="הקטן ציר זמן">−</button><button id="ed-zin" aria-label="הגדל ציר זמן">+</button></div>
+      <button id="ed-set"><i data-i="gear"></i>הגדרות</button>
+    </div>
   </div>
   <button id="ed-pending" hidden></button>
-  <div id="ed-tl">
-    <div id="ed-content"></div>
-    <div class="ed-names"><span>טייקים</span><span>מצלמה</span><span>אפקטים</span><span>רקע</span><span>תמונות</span><span>טקסט</span><span>כתוביות</span><span>סמנים</span><span class="sfx">סאונד</span><span class="music">מוזיקה</span></div>
-    <div id="ed-head"></div>
+  <div class="ed-transport">
+    <button id="ed-play" aria-label="נגן"><i data-i="play"></i></button>
+    <span id="ed-time">0:00.0</span>
+    <button id="ed-add-cut" class="ed-cut" title="חיתוך (S)"><i data-i="cut"></i>חתוך כאן</button>
   </div>
-  <div id="ed-adds">
-  <div id="ed-add" class="row">
-    <button id="ed-add-cam">+ מצלמה</button>
-    <button id="ed-add-fx">+ אפקט</button>
-    <button id="ed-add-bg">+ רקע</button>
-    <button id="ed-add-img">+ תמונה</button>
-    <button id="ed-add-text">+ טקסט</button>
-    <button id="ed-add-title">⭐ כותרות</button>
+  <div id="ed-groups" role="toolbar" aria-label="הוספה">
+    <button id="ed-g-eliran" data-g="eliran" aria-expanded="false"><i data-i="eliran"></i><span>אלירן</span></button>
+    <button id="ed-g-text" data-g="text" aria-expanded="false"><i data-i="text"></i><span>טקסט</span></button>
+    <button id="ed-g-media" data-g="media" aria-expanded="false"><i data-i="media"></i><span>מדיה</span></button>
+    <button id="ed-g-fx" data-g="fx" aria-expanded="false"><i data-i="fx"></i><span>אפקטים</span></button>
+    <button id="ed-g-sound" data-g="sound" aria-expanded="false"><i data-i="sound"></i><span>סאונד</span></button>
+  </div>
+  <div id="ed-tray" hidden>
+    <p id="ed-tray-h"></p>
+    <div class="tiles">
+      <button id="ed-add-cam" class="tile" data-g="eliran"><i data-i="eliran"></i><b>מיקום וגודל</b><small>מפתח בנקודת הסמן</small></button>
+      <button id="ed-add-hold" class="tile" data-g="eliran"><i data-i="hold"></i><b>החזק כאן</b><small>אלירן מחכה</small></button>
+      <button id="ed-add-text" class="tile" data-g="text"><i data-i="text"></i><b>טקסט</b><small>חופשי</small></button>
+      <button id="ed-add-title" class="tile" data-g="text"><i data-i="star"></i><b>כותרת מוכנה</b><small>השמורות</small></button>
+      <button id="ed-add-subs" class="tile" data-g="text"><i data-i="subs"></i><b>כתוביות</b><small>מהתמלול</small></button>
+      <button id="ed-add-bg" class="tile" data-g="media"><i data-i="media"></i><b>רקע</b><small>צבע, תמונה, וידאו</small></button>
+      <button id="ed-add-img" class="tile" data-g="media"><i data-i="upload"></i><b>תמונה קופצת</b><small>מהטלפון</small></button>
+      <button id="ed-add-lib" class="tile" data-g="media"><i data-i="folder"></i><b>מדיה</b><small>הקליפים של הסטודיו</small></button>
+      <button id="ed-add-fx" class="tile" data-g="fx"><i data-i="fx"></i><b>אפקט</b><small>בנקודת הסמן</small></button>
+      <button id="ed-add-music" class="tile" data-g="sound"><i data-i="sound"></i><b>מוזיקה</b><small>לכל הסרטון</small></button>
+      <button id="ed-add-sfx" class="tile" data-g="sound"><i data-i="speaker"></i><b>אפקט סאונד</b><small>בנקודת הסמן</small></button>
+      <button id="ed-add-mark" class="tile" data-g="sound"><i data-i="pin"></i><b>סמן</b><small>הערה לקליפ</small></button>
+    </div>
     <input id="ed-pick" type="file" accept="image/*" hidden>
     <input id="ed-pick-vid" type="file" accept="video/mp4,video/quicktime,video/*" hidden>
-  </div>
-  <div id="ed-add2" class="row">
-    <button id="ed-add-cut">✂ חיתוך</button>
-    <button id="ed-add-hold">⏸ החזק</button>
-    <button id="ed-add-subs">💬 כתוביות</button>
-    <button id="ed-add-mark">📍 סמן</button>
-    <button id="ed-add-music">🎵 מוזיקה</button>
-    <button id="ed-add-sfx">🔊 סאונד</button>
-    <button id="ed-add-lib">📚 מדיה</button>
     <input id="ed-pick-audio" type="file" accept="audio/*" hidden>
   </div>
+  <div id="ed-tl">
+    <div id="ed-content"></div>
+    <div id="ed-gutter"></div>
+    <div id="ed-head"></div>
   </div>
   <div id="ed-sheet" hidden>
     <div class="ed-sh-top">
+      <span id="ed-sh-icon" class="gi"></span>
       <b id="ed-sh-title"></b>
-      <button id="ed-sh-here">⇥ לסמן</button>
-      <button id="ed-sh-del" class="danger">🗑</button>
-      <button id="ed-sh-ok">✓</button>
+      <button id="ed-sh-here" title="הזז לסמן"><i data-i="here"></i><span>הזז לסמן</span></button>
+      <button id="ed-sh-del" class="danger" title="מחק"><i data-i="trash"></i><span>מחק</span></button>
+      <button id="ed-sh-ok" title="סיום"><i data-i="check"></i><span>סיום</span></button>
     </div>
     <div id="ed-sh-body"></div>
   </div>
   <div id="ed-empty">
-    <p>בוחרים קטע בציר הזמן, או מוסיפים מהכפתורים למטה.</p>
+    <p>בוחרים קטע בציר הזמן, או מוסיפים מהקבוצות שליד כפתור הניגון.</p>
     <dl>
       <dt><kbd>רווח</kbd> <kbd>K</kbd></dt><dd>נגן / עצור</dd>
       <dt><kbd>J</kbd> <kbd>L</kbd></dt><dd>2 שניות אחורה / קדימה</dd>
       <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>פריים קדימה / אחורה, כמו הכיוון בציר (עם Shift: שנייה)</dd>
       <dt><kbd>S</kbd></dt><dd>התחלת חיתוך, ועוד פעם: מוחק עד כאן</dd>
       <dt><kbd>Delete</kbd></dt><dd>מוחק את הקטע המסומן</dd>
-      <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>ביטול</dd>
+      <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>ביטול (עם Shift: בצע שוב)</dd>
       <dt><kbd>Esc</kbd></dt><dd>סגירה</dd>
       <dt>גלגלת על הציר</dt><dd>זום (עם Shift: תזוזה בזמן)</dd>
     </dl>
     <p>אפשר לגרור קבצים מהמחשב: על Eliran = קופץ, על ציר הזמן = רקע, קובץ קול = מוזיקה.</p>
-  </div>
-  <div id="ed-foot" class="row">
-    <button id="ed-close">✓ שמור טיוטה וסגור</button>
-    <button id="ed-render" class="main">🎬 רנדר לוידאו</button>
   </div>
 </div>
 

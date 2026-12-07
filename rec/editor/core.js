@@ -16,6 +16,7 @@ import { loadFonts } from "../text.js";
 import { audioOf } from "../video.js";
 import { addSfx, sfxOut, sfxMediaIds } from "../sfx.js";
 import { $ } from "./util.js";
+import { html as iconHtml } from "../ui_icons.js";
 
 export function install(E) {
   const { ctx, stage, ui } = E;
@@ -46,7 +47,7 @@ export function install(E) {
     const rig = new FaceRig(stage.vrm);
     const body = new BodyRig(stage.vrm, stage, ctx.bodySettings);
     E.S = { rec, data, edit, pose: new PoseTrack(data, rig, body), dur: data.header.durationMs, _tv: 0, o: 0, at: null, k: 0.06,
-          playing: false, sel: null, undo: [], buffer: null, raw: null, voiceKey: null, src: null, rendering: false,
+          playing: false, sel: null, undo: [], redo: [], buffer: null, raw: null, voiceKey: null, src: null, rendering: false,
           bmp: new Map(), thumbs: new Map(), videos: new Map(), sounds: new Map(), mix: null, mixKey: null, notes: new Map(),
           outMix: null, outKey: null, pages: subPages(edit.subs, edit), cutA: null, silLevel: "normal", subText: "",
           track: null, trackId: null, trackJob: Promise.resolve(), tracks: null, library: null, libQ: "",
@@ -86,6 +87,7 @@ export function install(E) {
     for (const b of E.S.bmp.values()) b?.close?.();
     for (const v of E.S.videos.values()) v?.close?.();
     E.S = null;
+    E.tray?.(null); E.menu?.(false); // session 5: the group tray and the ⋯ menu
     ui.root.hidden = true;
     document.body.classList.remove("editing");
     stage.place(null);
@@ -191,7 +193,7 @@ export function install(E) {
     bump(E.S.edit);
     E.S.edit.updated = Date.now();
     const now = keyed(E.S.edit);
-    if (snapshot) { E.S.undo.push(undoStep(snapshot, now)); if (E.S.undo.length > 50) E.S.undo.shift(); }
+    if (snapshot) { E.S.undo.push(undoStep(snapshot, now)); if (E.S.undo.length > 50) E.S.undo.shift(); E.S.redo.length = 0; }
     E.S.kept = now;
     refix(); // the playhead stays on its moment (or in its hold); never inside a cut part
     E.S.pages = subPages(E.S.edit.subs, E.S.edit);
@@ -249,12 +251,27 @@ export function install(E) {
   for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel", "input", "change", "click", "keydown", "wheel", "drop", "paste"]) {
     document.addEventListener(type, (e) => { if (E.S && (type !== "pointermove" || e.buttons)) bump(E.S.edit); }, true);
   }
-  ui.undo.onclick = () => {
-    if (!E.S?.undo.length) return;
-    E.S.edit = track(undoTo(E.S.undo.pop()));
+  // Session 5: "↷" redo. An undo keeps the edit it left as a whole snapshot; a redo puts it back and keeps the edit
+  // before it as an undo step (a whole snapshot too). A new change empties the redo list (changed()).
+  function restore(edit) {
+    E.S.edit = track(edit);
     if (E.S.sel && !find(E.S.sel)) select(null);
     changed(null);
     if (E.S.sel) sheet();
+  }
+  ui.undo.onclick = () => {
+    if (!E.S?.undo.length) return;
+    const now = snap();
+    restore(undoTo(E.S.undo.pop()));
+    E.S.redo.push(now); if (E.S.redo.length > 50) E.S.redo.shift();
+    draw();
+  };
+  ui.redo.onclick = () => {
+    if (!E.S?.redo.length) return;
+    const now = snap();
+    restore(JSON.parse(E.S.redo.pop()));
+    E.S.undo.push(now); if (E.S.undo.length > 50) E.S.undo.shift();
+    draw();
   };
 
   // ---- playback -----------------------------------------------------------------------------------------------
@@ -277,7 +294,7 @@ export function install(E) {
     if (!E.S || E.S.playing) return;
     if (E.S.o >= outDur() - 10) seek(0);
     E.S.playing = true;
-    ui.play.textContent = "❚❚";
+    ui.play.innerHTML = iconHtml("pause"); ui.play.ariaLabel = "עצור";
     const ac = ctx.getAudio(), now = performance.now(), out = E.S.o;
     E.S.p0 = { perf: now, out };
     if (E.S.outMix && ac) { // the output's sound (the mix on the take clock, the cuts taken out)
@@ -293,7 +310,7 @@ export function install(E) {
   function pause() {
     if (!E.S?.playing) return;
     E.S.playing = false;
-    ui.play.textContent = "▶";
+    ui.play.innerHTML = iconHtml("play"); ui.play.ariaLabel = "נגן";
     try { E.S.src?.stop(); } catch { /* not started */ }
     E.S.src = null;
   }

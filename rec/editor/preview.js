@@ -41,7 +41,7 @@ export function install(E) {
   }
   // On the preview: tap an image to select it, drag it to move, pinch to resize (the selected image). The gestures
   // are on the whole stage area, so a pinch works when a finger lands beside the (small) preview.
-  const pts = new Map(), surface = ui.comp.parentElement;
+  const pts = new Map(), surface = ui.comp.closest(".stage"); // the stage, not its .frame (version 29)
   let gest = null;
   surface.addEventListener("pointerdown", (e) => {
     if (!E.S || E.S.rendering) return;

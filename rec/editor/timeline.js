@@ -8,7 +8,8 @@ import { layoutOf, LAYOUTS } from "../layers.js";
 import { TEXT_STYLES } from "../text.js";
 import { CATS, gradOf } from "../look.js";
 import { SOUNDS, loadSounds, soundName } from "../sfx.js";
-import { $, fmtT, el, ROW, RULER, ROW_H, secs, light } from "./util.js";
+import { $, fmtT, el, GROUPS, RULER, ROW_H, GROUP_GAP, secs, light } from "./util.js";
+import { html as iconHtml } from "../ui_icons.js";
 
 export function install(E) {
   const { ui } = E;
@@ -53,8 +54,6 @@ export function install(E) {
     bump(E.S.edit);
     const { k, dur, edit } = E.S, c = ui.content, od = outDur(), pend = pendingIds();
     const hasSfx = !!edit.sfx?.length;
-    ui.tl.classList.toggle("has-music", !!edit.music);
-    ui.tl.classList.toggle("has-sfx", hasSfx);
     c.replaceChildren();
     c.style.width = `${od * k}px`;
     // ruler (output time)
@@ -65,12 +64,29 @@ export function install(E) {
       tick.style.right = `${t * k}px`;
       ruler.append(tick);
     }
-    const rows = Object.keys(ROW).map((name) => {
-      const i = name === "music" && !hasSfx ? ROW.sfx : ROW[name]; // without sounds the music strip moves up
-      const r = el("div", "ed-row"); r.style.top = `${RULER + i * ROW_H}px`; c.append(r);
-      if ((name === "sfx" && !hasSfx) || (name === "music" && !edit.music)) r.hidden = true;
-      return r;
-    });
+    // session 5: the strips in their groups (util.js GROUPS); a strip with nothing in it is left out, and so is a group
+    // with no strips; the gutter shows each group's icon (and name on a computer) at the start of its strips
+    const has = { takes: true, camera: true, bg: true, text: !!edit.texts.length, subs: !!E.S.pages.length, media: !!edit.media.length,
+                  effects: !!edit.effects.length, music: !!edit.music, sfx: hasSfx };
+    const rows = {}, gut = [];
+    let y = RULER;
+    for (const grp of GROUPS) {
+      const mine = grp.rows.filter((r) => has[r]);
+      if (!mine.length) continue;
+      gut.push([grp, y, mine.length * ROW_H - 2]);
+      for (const name of mine) {
+        const r = el("div", "ed-row"); r.dataset.g = grp.g; r.dataset.row = name; r.style.top = `${y}px`; c.append(r);
+        rows[name] = r; y += ROW_H;
+      }
+      y += GROUP_GAP;
+    }
+    ui.tl.style.height = `${y + 2}px`;
+    ui.gutter.replaceChildren(...gut.map(([grp, top, h]) => {
+      const g = el("div", "gut"); g.dataset.g = grp.g; g.title = grp.name;
+      g.style.top = `${top}px`; g.style.height = `${h}px`;
+      g.innerHTML = iconHtml(grp.icon); g.append(el("span", null, grp.name));
+      return g;
+    }));
     // a block from take time t to tEnd, placed on the output (a block inside a cut part shrinks to a stub at the cut)
     const item = (row, id, t, tEnd, label, bg, fg, minW = 18) => {
       const [a, b] = span(t, tEnd);
@@ -80,7 +96,7 @@ export function install(E) {
       it.style.width = `${Math.max(minW, (b - a) * k)}px`;
       it.style.background = bg;
       if (fg) it.style.color = fg;
-      rows[row].append(it);
+      rows[row]?.append(it); // row: a strip name (util.js GROUPS)
       return it;
     };
     // version 21: the takes (sections of the recording, seq.js) in output order, the holds on them, and the handles
@@ -96,14 +112,14 @@ export function install(E) {
       it.dataset.id = id;
       it.style.right = `${sec.o0 * k}px`; it.style.width = `${Math.max(18, (sec.o1 - sec.o0) * k)}px`;
       if (E.S.sel === id) handles(it);
-      rows[ROW.takes].append(it);
+      rows.takes.append(it);
       for (const p of sec.pieces) {
         if (p.kind !== "hold") continue;
         const hid = "hold:" + p.hold.id, h = el("div", "it hold" + (E.S.sel === hid ? " sel" : ""), "⏸");
         h.dataset.id = hid;
         h.style.right = `${p.o0 * k}px`; h.style.width = `${Math.max(12, (p.o1 - p.o0) * k)}px`;
         if (E.S.sel === hid) handles(h, false);
-        rows[ROW.takes].append(h);
+        rows.takes.append(h);
       }
     });
     const withThumb = (it, img) => {
@@ -115,10 +131,10 @@ export function install(E) {
     const pendMark = (it, mid) => { if (mid && pend.has(mid)) { it.classList.add("pending"); it.textContent = "⏳ " + it.textContent; } };
     // camera: the start view, then each key with its move
     const keys = [...edit.camera].sort((a, b) => a.t - b.t);
-    item(ROW.camera, "cam0", 0, Math.min(keys[0]?.t ?? dur, 1500), "פתיחה: " + camName(edit.cam0), "#8f63c2", "#fff");
-    for (const key of keys) item(ROW.camera, key.id, key.t, key.t + (key.move || 0), `${camName(key)}${key.move ? "" : " ✂"}`, "#C77DFF");
+    item("camera", "cam0", 0, Math.min(keys[0]?.t ?? dur, 1500), "פתיחה: " + camName(edit.cam0), "#8f63c2", "#fff");
+    for (const key of keys) item("camera", key.id, key.t, key.t + (key.move || 0), `${camName(key)}${key.move ? "" : " ✂"}`, "#C77DFF");
     // effects
-    for (const e of edit.effects) item(ROW.effects, e.id, e.t, e.t + e.dur, EFFECTS[e.type]?.name + (e.dir && (e.type === "enter" || e.type === "exit") ? " " + DIRS[e.dir] : ""), EFFECTS[e.type]?.screen ? "#FFB86B" : "#FF8FCF"); // version 22: screen effects in peach
+    for (const e of edit.effects) item("effects", e.id, e.t, e.t + e.dur, EFFECTS[e.type]?.name + (e.dir && (e.type === "enter" || e.type === "exit") ? " " + DIRS[e.dir] : ""), EFFECTS[e.type]?.screen ? "#FF9F5A" : "#FFC79A"); // session 5: the effects group's orange (screen effects the stronger one)
     // background: segments to the next change
     const bgs = [...edit.bg].sort((a, b) => a.t - b.t);
     const segs = [{ id: "bg0", t: 0, color: edit.bg0, grad: edit.bg0grad, img: edit.bg0img, vid: edit.bg0vid, layout: edit.bg0layout, vto: edit.bg0vto }, ...bgs];
@@ -128,14 +144,14 @@ export function install(E) {
       const name = b.vid ? (E.S.videos.get(b.vid) ? "🎬 " + LAYOUTS[layoutOf(b)] + (b.vto != null ? " ✂" : "") : "⚠ וידאו חסר") : b.img ? "🖼 תמונה"
         : gr ? CATS[gr.cat].name + (gr.night ? " · לילה" : "")
         : COLORS.find((x) => x.color.toLowerCase() === b.color.toLowerCase())?.name || b.color;
-      const it = item(ROW.bg, b.id, b.t, end, name, b.color, light(b.color) ? "#16101C" : "#FFF6EE");
+      const it = item("bg", b.id, b.t, end, name, b.color, light(b.color) ? "#16101C" : "#FFF6EE");
       withThumb(it, b.vid || b.img);
       pendMark(it, b.vid || b.img);
     });
     // images and pop-up videos (version 16)
     for (const m of edit.media) {
       const icon = m.vid ? "🎬" : "🖼";
-      const it = item(ROW.media, m.id, m.t, m.t + m.dur, m.layer === "back" ? icon + " מאחור" : icon, "#3DD9C9", "#16101C");
+      const it = item("media", m.id, m.t, m.t + m.dur, m.layer === "back" ? icon + " מאחור" : icon, "#FF5D8F", "#16101C");
       withThumb(it, m.vid || m.img);
       if (m.vid ? !E.S.videos.get(m.vid) : !E.S.bmp.get(m.img)) it.textContent = "⚠ חסרה";
       pendMark(it, m.vid || m.img);
@@ -143,14 +159,20 @@ export function install(E) {
     // texts: the first line, on the text's own color (the box color for box / highlight)
     for (const x of edit.texts) {
       const c = x.color || TEXT_STYLES[x.style]?.color || "#FFF6EE";
-      item(ROW.text, x.id, x.t, x.t + x.dur, "T " + (String(x.text || "").split("\n")[0] || "…"), c, light(c) ? "#16101C" : "#FFF6EE");
+      item("text", x.id, x.t, x.t + x.dur, "T " + (String(x.text || "").split("\n")[0] || "…"), c, light(c) ? "#16101C" : "#FFF6EE");
     }
     const selEl = E.S.sel && ["effects", "media", "text"].includes(kindOf(E.S.sel)) ? c.querySelector(`.it[data-id="${CSS.escape(E.S.sel)}"]`) : null;
     if (selEl) handles(selEl);
     // subtitles (version 13): one block per page of words
-    for (const pg of E.S.pages) item(ROW.subs, "sub:" + pg.i, pg.from, pg.show, pg.words.map((w) => w.w).join(" "), "#FFF6EE", "#16101C");
-    // markers (version 13): a point with its note
-    for (const m of edit.markers) item(ROW.markers, m.id, m.t, m.t, "📍 " + (String(m.note || "").split("\n")[0] || "…"), "#FFD23F", "#16101C", 64);
+    for (const pg of E.S.pages) item("subs", "sub:" + pg.i, pg.from, pg.show, pg.words.map((w) => w.w).join(" "), "#3a3010", "#FFD23F");
+    // markers (version 13): a pin on the ruler (session 5), its note as the tooltip
+    for (const m of edit.markers) {
+      const p = el("div", "it pinmark" + (E.S.sel === m.id ? " sel" : ""));
+      p.dataset.id = m.id; p.title = String(m.note || "").split("\n")[0] || "סמן";
+      p.innerHTML = iconHtml("pin");
+      p.style.right = `${O(m.t) * k - 10}px`;
+      c.append(p);
+    }
     // the sound effects (version 23): a block as long as the sound
     if (hasSfx) {
       const mine = loadSounds();
@@ -160,13 +182,13 @@ export function install(E) {
         const f = String(x.snd).startsWith("media:") ? E.S.sfxFiles.get(x.snd.slice(6)) : null;
         const ms = SOUNDS[x.snd]?.ms || f?.ms || 800, gone = !SOUNDS[x.snd] && (!f || (!f.loading && !f.buf));
         const end = Math.min(x.t + ms, list[i + 1] && list[i + 1].t > x.t ? list[i + 1].t : Infinity);
-        item(ROW.sfx, x.id, x.t, end, (gone ? "⚠ " : "🔊 ") + soundName(x.snd, mine), "#6C85FF", "#FFFFFF", list[i + 1] ? 16 : 34);
+        item("sfx", x.id, x.t, end, (gone ? "⚠ " : "🔊 ") + soundName(x.snd, mine), "#2BB3A6", "#16101C", list[i + 1] ? 16 : 34);
       });
     }
     // the music (version 16): one block under the whole video
     if (edit.music) {
       const tr = E.S.track?.id === edit.music.track ? E.S.track : null;
-      item(ROW.music, "music", 0, dur, "🎵 " + (tr ? (tr.buf ? tr.title : "⚠ המוזיקה חסרה") : "טוען…"), "#A6E35A", "#16101C");
+      item("music", "music", 0, dur, "🎵 " + (tr ? (tr.buf ? tr.title : "⚠ המוזיקה חסרה") : "טוען…"), "#3DD9C9", "#16101C");
     }
     // the cuts: a ✂ on the ruler where the output jumps over a cut part (tap = its panel, "↺ החזר")
     for (const cut of edit.cuts) {
@@ -199,6 +221,8 @@ export function install(E) {
     ui.pending.textContent = `⏳ ${pend.size === 1 ? "קליפ אחד ממתין" : `${pend.size} קליפים ממתינים`} לאישור שלך · לחיצה = לבדוק`;
     place();
     ui.undo.disabled = !E.S.undo.length;
+    ui.redo.disabled = !E.S.redo.length;
+    ui.addCut.setAttribute("aria-pressed", String(E.S.cutA != null)); // a cut's start is marked: the next tap cuts
   }
   ui.zin.onclick = () => { if (E.S) { E.S.k = Math.min(0.3, E.S.k * 1.5); draw(); } };
   ui.zout.onclick = () => { if (E.S) { E.S.k = Math.max(0.006, E.S.k / 1.5); draw(); } };

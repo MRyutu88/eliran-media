@@ -6,7 +6,8 @@ import { bump } from "../seq.js";
 import { shownAt, SEG_KEYS, ANIMS, SLIDE_DIRS, SPOTS } from "../layers.js";
 import { AMTS, AMBS } from "../fx.js";
 import { CATS, gradColor, gradCss } from "../look.js";
-import { $, fmtT, el, PANELS } from "./util.js";
+import { $, fmtT, el, PANELS, GROUPS } from "./util.js";
+import { html as iconHtml } from "../ui_icons.js";
 
 export function install(E) {
   const { ui } = E;
@@ -100,7 +101,7 @@ export function install(E) {
     }
     if (E.S && id !== "cuts") E.S.cutA = null;
     ui.sheet.hidden = !id;
-    ui.add.hidden = ui.add2.hidden = !!id;
+    if (id) E.tray?.(null); // session 5: the group tray gives way to the panel
     if (id) sheet();
     draw();
   }
@@ -129,32 +130,41 @@ export function install(E) {
     changed(before); sheet();
   };
 
+  // session 5: the panel header's group (colour) and icon per kind of item
+  const KIND_GROUP = { take: "takes", hold: "eliran", cuts: "takes", cut: "takes", drop: "takes", join: "takes", camera: "eliran",
+    text: "text", titles: "text", subs: "text", page: "text", bg: "media", media: "media", library: "media", effects: "fx",
+    sfx: "sound", music: "sound", marker: "sound" };
+  const KIND_ICON = { take: "film", hold: "hold", cuts: "cut", cut: "cut", drop: "retake", join: "hold", titles: "star", subs: "subs",
+    page: "subs", library: "folder", sfx: "speaker", marker: "pin" };
   function sheet() {
     bump(E.S.edit);
     const id = E.S.sel, it = find(id);
     if (!it) { select(null); return; }
     const kind = kindOf(id), body = ui.shBody, fixed = id === "cam0" || id === "bg0";
     body.replaceChildren();
+    const g = KIND_GROUP[kind] || "takes";
+    ui.shIcon.dataset.g = g;
+    ui.shIcon.innerHTML = iconHtml(KIND_ICON[kind] || GROUPS.find((x) => x.g === g)?.icon || "film");
     ui.shDel.hidden = ui.shHere.hidden = fixed || ["cut", "drop", "join", "take", "hold"].includes(kind) || PANELS.includes(kind);
     if (kind === "take" || kind === "hold") ui.shDel.hidden = false;
     const at = fixed ? "בפתיחה" : kind === "take" ? fmtT(it.o0) : kind === "hold" ? fmtT(Q().pieces.find((x) => x.hold === it)?.o0 ?? 0) : fmtT(O(it.t ?? it.from ?? 0)); // output time
-    if (kind === "take") { ui.shTitle.textContent = `🎬 טייק ${it.n} · ${at}`; takePanel(it, body); return; }
-    if (kind === "hold") { ui.shTitle.textContent = `⏸ אלירן מחכה · ${at}`; holdPanel(it, body); return; }
-    if (kind === "cuts") { ui.shTitle.textContent = "✂ חיתוך ההקלטה"; cutsPanel(body); return; }
-    if (kind === "cut") { ui.shTitle.textContent = `✂ קטע שנמחק · ${at}`; cutPanel(it, body); return; }
-    if (kind === "drop") { ui.shTitle.textContent = `🎬 ${it.on === false ? "טייק שהוחזר" : "טייק שהוסר"} · ${at}`; dropPanel(it, body); return; }
-    if (kind === "join") { ui.shTitle.textContent = `⏸ השהיה · ${at}`; joinPanel(joinOf(it), body); return; }
-    if (kind === "marker") { ui.shTitle.textContent = `📍 סמן · ${at}`; markerPanel(it, body); return; }
-    if (kind === "subs") { ui.shTitle.textContent = "💬 כתוביות"; subsPanel(body); return; }
-    if (kind === "music") { ui.shTitle.textContent = "🎵 מוזיקה"; musicPanel(body); return; }
-    if (kind === "library") { ui.shTitle.textContent = "📚 מדיה מהסטודיו"; libraryPanel(body); return; }
-    if (kind === "titles") { ui.shTitle.textContent = "⭐ כותרות מוכנות"; titlesPanel(body); return; }
-    if (kind === "sfx") { ui.shTitle.textContent = `🔊 סאונד · ${at}`; sfxPanel(it, body); return; }
-    if (kind === "page") { ui.shTitle.textContent = `💬 כתוביות · ${at}`; pagePanel(it, body); return; }
+    if (kind === "take") { ui.shTitle.textContent = `טייק ${it.n} · ${at}`; takePanel(it, body); return; }
+    if (kind === "hold") { ui.shTitle.textContent = `אלירן מחכה · ${at}`; holdPanel(it, body); return; }
+    if (kind === "cuts") { ui.shTitle.textContent = "חיתוך ההקלטה"; cutsPanel(body); return; }
+    if (kind === "cut") { ui.shTitle.textContent = `קטע שנמחק · ${at}`; cutPanel(it, body); return; }
+    if (kind === "drop") { ui.shTitle.textContent = `${it.on === false ? "טייק שהוחזר" : "טייק שהוסר"} · ${at}`; dropPanel(it, body); return; }
+    if (kind === "join") { ui.shTitle.textContent = `השהיה · ${at}`; joinPanel(joinOf(it), body); return; }
+    if (kind === "marker") { ui.shTitle.textContent = `סמן · ${at}`; markerPanel(it, body); return; }
+    if (kind === "subs") { ui.shTitle.textContent = "כתוביות"; subsPanel(body); return; }
+    if (kind === "music") { ui.shTitle.textContent = "מוזיקה"; musicPanel(body); return; }
+    if (kind === "library") { ui.shTitle.textContent = "מדיה מהסטודיו"; libraryPanel(body); return; }
+    if (kind === "titles") { ui.shTitle.textContent = "כותרות מוכנות"; titlesPanel(body); return; }
+    if (kind === "sfx") { ui.shTitle.textContent = `אפקט סאונד · ${at}`; sfxPanel(it, body); return; }
+    if (kind === "page") { ui.shTitle.textContent = `כתוביות · ${at}`; pagePanel(it, body); return; }
     if (kind === "media" && it.approved === false) body.append(...pendingField(it.vid || it.img));
     if (kind === "bg" && it.approved === false) body.append(...pendingField(it.vid || it.img));
     if (kind === "camera") {
-      ui.shTitle.textContent = `מצלמה · ${at}`;
+      ui.shTitle.textContent = `${id === "cam0" ? "אלירן בפתיחה" : "אלירן · מיקום וגודל"} · ${at}`;
       body.append(
         chips("מסגרת", [["body", "מלא"], ["close", "קרוב"]], isCustom(it) ? null : it.shot, (v) => { it.shot = v; it.zoom = 1; it.panX = 0; it.panY = 0; }),
         slider("זום", 0.5, 3, 0.05, it.zoom ?? 1, (v) => { it.zoom = v; }, ["רחוק", "קרוב"]),

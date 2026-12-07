@@ -11,6 +11,9 @@
 // videos (a media item with vid, in the "תמונות" strip) and "📚 מדיה" (search the studio's clips, add one as the
 // background or as a pop-up).
 // Text in Hebrew; values from the take are set with textContent.
+// Since version 29 (session 5 of docs/upgrade_plan.md) the layout is option A of docs/rec_design.md: a top bar (✕, ↶ ↷,
+// ⋯, רנדר), the transport row (play, time, "חתוך כאן"), the strips in five groups with an icon gutter, and the group
+// bar (editor/groups.js) whose tray holds the add buttons.
 // Since version 28 the code is in editor/*.js, one module per part of the editor, each install(E) on one shared
 // context E; this file builds E, installs them in order and returns the api app.js uses.
 import { $ } from "./editor/util.js";
@@ -32,6 +35,7 @@ import { install as p_titlesPart } from "./editor/p_titles.js";
 import { install as previewPart } from "./editor/preview.js";
 import { install as renderpanelPart } from "./editor/renderpanel.js";
 import { install as cmdPart } from "./editor/cmd.js";
+import { install as groupsPart } from "./editor/groups.js";
 
 // ctx: {stage, getAudio() -> AudioContext, putTake(rec), storeTake(rec), openResult(rec), say(text, bad),
 //       media: {put(rec), get(id)} (the picked images, videos and music files, app.js "media:<id>"),
@@ -43,23 +47,26 @@ import { install as cmdPart } from "./editor/cmd.js";
 export function createEditor(ctx) {
   const { stage } = ctx;
   const ui = {
-    root: $("editor"), title: $("ed-title"), play: $("ed-play"), time: $("ed-time"), undo: $("ed-undo"),
-    zin: $("ed-zin"), zout: $("ed-zout"), set: $("ed-set"), tl: $("ed-tl"), content: $("ed-content"), add: $("ed-add"),
+    root: $("editor"), title: $("ed-title"), play: $("ed-play"), time: $("ed-time"), undo: $("ed-undo"), redo: $("ed-redo"),
+    more: $("ed-more"), menu: $("ed-menu"), editMe: $("ed-edit-me"),
+    zin: $("ed-zin"), zout: $("ed-zout"), set: $("ed-set"), tl: $("ed-tl"), content: $("ed-content"), gutter: $("ed-gutter"),
+    groups: $("ed-groups"), tray: $("ed-tray"), trayH: $("ed-tray-h"),
     addCam: $("ed-add-cam"), addFx: $("ed-add-fx"), addBg: $("ed-add-bg"), addImg: $("ed-add-img"), addText: $("ed-add-text"), pick: $("ed-pick"),
-    add2: $("ed-add2"), addCut: $("ed-add-cut"), addHold: $("ed-add-hold"), addMark: $("ed-add-mark"), addSubs: $("ed-add-subs"), pending: $("ed-pending"),
+    addCut: $("ed-add-cut"), addHold: $("ed-add-hold"), addMark: $("ed-add-mark"), addSubs: $("ed-add-subs"), pending: $("ed-pending"),
     pickVid: $("ed-pick-vid"), pickAudio: $("ed-pick-audio"), addMusic: $("ed-add-music"), addLib: $("ed-add-lib"),
     addTitle: $("ed-add-title"), addSfx: $("ed-add-sfx"),
     comp: $("ed-comp"),
-    sheet: $("ed-sheet"), shTitle: $("ed-sh-title"), shBody: $("ed-sh-body"), shHere: $("ed-sh-here"),
+    sheet: $("ed-sheet"), shIcon: $("ed-sh-icon"), shTitle: $("ed-sh-title"), shBody: $("ed-sh-body"), shHere: $("ed-sh-here"),
     shDel: $("ed-sh-del"), shOk: $("ed-sh-ok"), close: $("ed-close"), render: $("ed-render"), saved: $("ed-saved"),
     rSheet: $("render"), rOpts: $("r-opts"), rNote: $("r-note"), rGo: $("r-go"), rGoAll: $("r-go-all"), rCancel: $("r-cancel"),
     rBar: $("r-bar"), rFill: $("r-fill"), rText: $("r-text"),
   };
+
   // E.S = the open editor (core.js open / close): {rec, data, pose, edit, dur, tv, k, playing, sel, ...}
   const opts = { size: "1080", fps: 30, ss: 1 };
 
   const E = { ctx, stage, ui, opts, S: null };
-  for (const install of [corePart, timelinePart, p_takesPart, sheetPart, p_scenePart, helpersPart, p_cutsPart, p_markersPart, p_subsPart, p_mediaPart, p_libraryPart, p_musicPart, p_textPart, p_sfxPart, p_titlesPart, previewPart, renderpanelPart, cmdPart]) install(E);
+  for (const install of [corePart, timelinePart, p_takesPart, sheetPart, p_scenePart, helpersPart, p_cutsPart, p_markersPart, p_subsPart, p_mediaPart, p_libraryPart, p_musicPart, p_textPart, p_sfxPart, p_titlesPart, previewPart, renderpanelPart, cmdPart, groupsPart]) install(E);
   const { cmd } = E;
   const bodyChanged = (...a) => E.bodyChanged(...a);
   const close = (...a) => E.close(...a);

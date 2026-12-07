@@ -36,6 +36,7 @@ export function initDesk(ctx) {
     let act = null;
     if (e.ctrlKey || e.metaKey) {
       if (e.code === "KeyZ" && !e.shiftKey) act = c.undo;
+      else if ((e.code === "KeyZ" && e.shiftKey) || e.code === "KeyY") act = c.redo; // session 5
       else if (e.code === "KeyS") act = () => editor.flushSave(); // it saves by itself; no "save page as"
     } else if (e.code === "Space" || e.code === "KeyK") act = () => !e.repeat && c.toggle();
     else if (e.code === "KeyJ") act = () => c.nudge(-2000);

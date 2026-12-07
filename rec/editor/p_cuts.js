@@ -42,7 +42,7 @@ export function install(E) {
     const cuts = mergeCuts([...E.S.edit.cuts.filter((c) => !c.auto), ...found]);
     if (outLength({ cuts }, E.S.dur) < 500) { flash("כל ההקלטה נשמעת שקטה, אז לא חתכתי.", true); return; }
     const before = snap();
-    E.S.edit.cuts = cuts;
+    E.S.edit.cuts = cuts; E.S.cutA = null; // a start marked by "✂ חתוך כאן" is dropped (version 29)
     changed(before); sheet();
     const ms = found.reduce((a, c) => a + c.to - c.from, 0);
     flash(`🔇 הוסרו ${found.length} שתיקות (${secs(ms)} ש׳). הסרטון עכשיו ${fmtT(outDur())}.`);

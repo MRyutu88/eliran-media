@@ -18,6 +18,7 @@ import { desk, initDesk } from "./desk.js";
 import { createPC } from "./pc.js";
 import { loadSounds } from "./sfx.js";
 import { loadTitles, saveTitles } from "./titles.js";
+import { html as iconHtml } from "./ui_icons.js";
 import { VOICE_PRESETS, VOICE_DEFAULTS, checkVoice, loadVoice, saveVoice, applyPreset, presetOf, processVoice, createLiveVoice, workletSupported } from "./voice.js";
 
 // The one version number is <meta name="rec-version"> in index.html; its import map loads every local file as ?v=N.
@@ -36,6 +37,8 @@ if (!REC_VERSION || vOf(import.meta.url) !== REC_VERSION || (import.meta.resolve
 const MAX_MS = 300_000; // longest take: 5 minutes since version 13 (studio plan, session 3; the render streams the MP4)
 const fmt = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const $ = (id) => document.getElementById(id);
+// session 5: the line icons of the page (<i data-i="name"> in index.html -> the svg of ui_icons.js)
+for (const i of document.querySelectorAll("i[data-i]")) i.outerHTML = iconHtml(i.dataset.i);
 const ui = {
   view: $("view"), cam: $("cam"), status: $("status"), fps: $("fps"), dot: $("rec-dot"), hint: $("hint"),
   pick: $("pick"), input: $("pick-input"), start: $("start"), record: $("record"), chips: $("chips"),
@@ -135,6 +138,7 @@ async function loadModel(blob, name) {
     body = new BodyRig(vrm, stage, bodySettings);
     modelInfo = { name: name || "VRM", bytes: blob.size, expressions: Object.keys(vrm.expressionManager.expressionMap), driven: rig.driven };
     ui.chips.hidden = false;
+    document.body.classList.add("ready"); // the live row's side buttons (הקלטות, כייל)
     if (media) { showMain(ui.record); say(""); } else { showMain(ui.start); say(""); }
     ui.hint.hidden = false;
     ui.hint.textContent = `מודל: ${name || "VRM"} · ${(blob.size / 1e6).toFixed(1)}MB · ${rig.driven.length} הבעות מחוברות`;
@@ -250,7 +254,7 @@ async function openMic() {
 }
 function showMicState() {
   ui.micRetry.hidden = !micError;
-  if (!liveRec) ui.record.textContent = `● התחל הקלטה${micError ? " (בלי קול)" : ""}`;
+  if (!liveRec) ui.record.textContent = `התחל הקלטה${micError ? " (בלי קול)" : ""}`;
   if (micError) { ui.hint.hidden = false; ui.hint.textContent = "מקליט בלי קול: " + deviceError("mic", micError); }
 }
 
@@ -387,6 +391,7 @@ const segWord = (n) => (n === 1 ? "קטע אחד" : `${n} קטעים`);
 function recUi() {
   const c = liveRec, paused = !!c?.paused;
   ui.recCtl.hidden = !c;
+  document.body.classList.toggle("recording", !!c); // session 5: השהה · stop · שוב in the live row
   if (!c) { ui.ghost.hidden = !(redoing && ghostOn && ghostSrc); ui.count.hidden = true; return; }
   ui.recPause.textContent = paused ? "● המשך" : "⏸ השהה";
   ui.recPause.classList.toggle("main", paused);
@@ -406,7 +411,7 @@ function recTick(ms) {
   ui.dot.textContent = c.paused ? `⏸ ${fmt(ms)} / ${fmt(MAX_MS)} · ${segWord(kept)}`
     : `● ${fmt(ms)} / ${fmt(MAX_MS)}${kept ? ` · קטע ${kept + 1}` : ""}`;
   ui.dot.classList.toggle("paused", c.paused);
-  ui.record.textContent = `■ סיים (${fmt(ms)})`;
+  ui.record.textContent = `סיים (${fmt(ms)})`;
 }
 function pauseRec() {
   const c = liveRec;
@@ -659,7 +664,7 @@ const isDraft = (t) => t.kind !== "render" && !!t.edit && !(t.exported >= (t.edi
 async function countDrafts() {
   let n = 0;
   try { n = (await allTakes()).filter(isDraft).length; } catch { /* label only */ }
-  ui.takesBtn.textContent = n ? `🎞 הקלטות (📝 ${n})` : "🎞 הקלטות";
+  $("takes-n").textContent = n ? (n === 1 ? "טיוטה אחת" : `${n} טיוטות`) : "";
   return n;
 }
 async function renderTakes() {
@@ -1115,8 +1120,27 @@ function buildSettings() {
   ui.tabVoice.setAttribute("aria-pressed", String(setTab === "voice"));
   ui.tabStudio.setAttribute("aria-pressed", String(setTab === "studio"));
   ui.setReset.hidden = setTab === "studio";
-  if (setTab === "voice") buildVoice(ui.setList); else if (setTab === "studio") studio.buildSettings(ui.setList); else buildBody(ui.setList);
+  if (setTab === "voice") buildVoice(ui.setList); else if (setTab === "studio") studio.buildSettings(ui.setList);
+  else { buildBody(ui.setList); ui.setList.append(perfSection()); }
 }
+// session 5: the FPS bar is a developer tool, so it is a switch here ("הצג ביצועים"), on by default only on a computer
+const perfOn = () => (localStorage.getItem("rec-perf") ?? (desk() ? "1" : "0")) === "1";
+ui.fps.hidden = !perfOn();
+function perfSection() {
+  const sec = mk("section"), top = mk("div", "set-top"), on = mk("button", "set-on");
+  const paint = () => { const v = perfOn(); on.setAttribute("aria-pressed", String(v)); on.textContent = v ? "פועל" : "כבוי"; ui.fps.hidden = !v; };
+  on.onclick = () => { localStorage.setItem("rec-perf", perfOn() ? "0" : "1"); paint(); };
+  top.append(mk("b", null, "הצג ביצועים (FPS)"), on);
+  sec.append(top, mk("p", null, "פריימים בשנייה וזיהוי הפנים, בשורה העליונה. כלי בדיקה."));
+  paint();
+  return sec;
+}
+// ---- the ☰ menu of the live screen (session 5): הגדרות, סטודיו, החלף מודל, להתקין ------------------------------
+const menuBtn = $("menu-btn"), liveMenu = $("live-menu");
+function setMenu(open) { liveMenu.hidden = !open; menuBtn.setAttribute("aria-expanded", String(open)); }
+menuBtn.onclick = (e) => { e.stopPropagation(); setMenu(liveMenu.hidden); };
+liveMenu.addEventListener("click", () => setMenu(false)); // after the item's own handler
+document.addEventListener("click", (e) => { if (!liveMenu.hidden && !liveMenu.contains(e.target)) setMenu(false); });
 function openSettings(tab) { if (tab === "body" || tab === "voice" || tab === "studio") setTab = tab; buildSettings(); ui.set.hidden = false; }
 ui.setBtn.onclick = () => openSettings();
 ui.tabBody.onclick = () => { setTab = "body"; buildSettings(); };

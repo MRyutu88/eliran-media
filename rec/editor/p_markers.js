@@ -24,7 +24,9 @@ export function install(E) {
     E.S.edit.markers.push(m); changed(before); select(m.id);
     ui.shBody.querySelector("textarea")?.focus();
   };
-  ui.addCut.onclick = () => { if (E.S && !E.S.rendering) { pause(); select("cuts"); } };
+  // session 5: "✂ חתוך כאן" in the transport row = the S key: the first tap marks the start (and opens the cuts panel,
+  // with "הסר שתיקות"), the second removes from there to the playhead
+  ui.addCut.onclick = () => { if (E.S && !E.S.rendering) { pause(); E.cmd.cut(); } };
   ui.addHold.onclick = () => { if (E.S && !E.S.rendering) holdHere(); }; // version 21
   ui.addSubs.onclick = () => { if (E.S && !E.S.rendering) { pause(); select("subs"); } };
   function markerPanel(it, body) {
