@@ -28,7 +28,6 @@ export function install(E) {
   const isCustom = (...a) => E.isCustom(...a);
   const joinOf = (...a) => E.joinOf(...a);
   const joinPanel = (...a) => E.joinPanel(...a);
-  const libraryPanel = (...a) => E.libraryPanel(...a);
   const markerPanel = (...a) => E.markerPanel(...a);
   const motionFields = (...a) => E.motionFields(...a);
   const musicPanel = (...a) => E.musicPanel(...a);
@@ -136,6 +135,16 @@ export function install(E) {
     sfx: "sound", music: "sound", marker: "sound" };
   const KIND_ICON = { take: "film", hold: "hold", cuts: "cut", cut: "cut", drop: "retake", join: "hold", titles: "star", subs: "subs",
     page: "subs", library: "folder", sfx: "speaker", marker: "pin" };
+  // session 6: "⭐ שמור למאגר" on a picture or a video of the edit (the media window, editor/p_mediawin.js)
+  function starRow(mid) {
+    const wrap = el("div", "ed-field"), row = el("div", "chips"), b = el("button", "", String(mid).startsWith("a_") ? "⭐ מהמאגר" : "⭐ שמור למאגר");
+    b.className = "ed-star";
+    b.disabled = String(mid).startsWith("a_");
+    b.onclick = () => E.starMedia(mid);
+    row.append(b);
+    wrap.append(el("span", "ed-lbl2", "המאגר"), row);
+    return wrap;
+  }
   function sheet() {
     bump(E.S.edit);
     const id = E.S.sel, it = find(id);
@@ -157,7 +166,7 @@ export function install(E) {
     if (kind === "marker") { ui.shTitle.textContent = `סמן · ${at}`; markerPanel(it, body); return; }
     if (kind === "subs") { ui.shTitle.textContent = "כתוביות"; subsPanel(body); return; }
     if (kind === "music") { ui.shTitle.textContent = "מוזיקה"; musicPanel(body); return; }
-    if (kind === "library") { ui.shTitle.textContent = "מדיה מהסטודיו"; libraryPanel(body); return; }
+    if (kind === "library") { ui.shTitle.textContent = "מדיה"; E.mediaWindow(body); return; } // session 6: the media window
     if (kind === "titles") { ui.shTitle.textContent = "כותרות מוכנות"; titlesPanel(body); return; }
     if (kind === "sfx") { ui.shTitle.textContent = `אפקט סאונד · ${at}`; sfxPanel(it, body); return; }
     if (kind === "page") { ui.shTitle.textContent = `כתוביות · ${at}`; pagePanel(it, body); return; }
@@ -189,9 +198,10 @@ export function install(E) {
     } else if (kind === "media") {
       ui.shTitle.textContent = `${it.vid ? "וידאו קופץ" : "תמונה"} · ${at}`;
       const spot = Object.keys(SPOTS).find((k) => Math.abs(SPOTS[k].x - it.x) < 0.01 && Math.abs(SPOTS[k].y - it.y) < 0.01) ?? null;
-      if (it.vid) body.append(...popFields(it));
+      if (it.vid) body.append(...popFields(it), starRow(it.vid));
       else body.append(
         imageField(it, false),
+        starRow(it.img),
         chips("משך", [[1000, "1 ש׳"], [2000, "2 ש׳"], [3000, "3 ש׳"], [5000, "5 ש׳"], [8000, "8 ש׳"]], it.dur, (v) => { it.dur = v; }),
       );
       body.append(
@@ -216,6 +226,7 @@ export function install(E) {
       body.append(videoField(it));
       if (it.vid) body.append(...videoOptions(it));
       else body.append(imageField(it, true));
+      if (it.img || it.vid) body.append(starRow(it.img || it.vid));
       if (it.img && !it.vid) body.append(
         chips("התאמה", [["cover", "ממלאת את המסך"], ["contain", "כולה, צבע מסביב"]], it.fit === "contain" ? "contain" : "cover", (v) => { it.fit = v; }),
         chips("תנועה", [[false, "סטטית"], [true, "זום איטי"]], !!it.kb, (v) => { it.kb = v; }),

@@ -28,6 +28,7 @@ import { install as p_markersPart } from "./editor/p_markers.js";
 import { install as p_subsPart } from "./editor/p_subs.js";
 import { install as p_mediaPart } from "./editor/p_media.js";
 import { install as p_libraryPart } from "./editor/p_library.js";
+import { install as p_mediawinPart } from "./editor/p_mediawin.js";
 import { install as p_musicPart } from "./editor/p_music.js";
 import { install as p_textPart } from "./editor/p_text.js";
 import { install as p_sfxPart } from "./editor/p_sfx.js";
@@ -40,7 +41,8 @@ import { install as groupsPart } from "./editor/groups.js";
 // ctx: {stage, getAudio() -> AudioContext, putTake(rec), storeTake(rec), openResult(rec), say(text, bad),
 //       media: {put(rec), get(id)} (the picked images, videos and music files, app.js "media:<id>"),
 //       library: {list(), get(lib)} (the studio's clips), tracks: {list(), get(id)} (its music) — studio.js,
-//       pc (pc.js, this computer's studio server),
+//       pc (pc.js, this computer's studio server), assets (assets.js, the library), studio: {connected, requestImage,
+//       requestDownload} (the media window's links, links.js),
 //       bodySettings (body.js, the current "⚙ הגדרות"), voiceSettings (voice.js), openSettings(), onClose(saved)}
 // Draft: the edit is the take's draft. It is saved on every change (400 ms later) and the bar says so ("✓ נשמר");
 // "שמור וסגור" saves at once and leaves; the takes list shows it under "טיוטות" until it is rendered.
@@ -66,7 +68,7 @@ export function createEditor(ctx) {
   const opts = { size: "1080", fps: 30, ss: 1 };
 
   const E = { ctx, stage, ui, opts, S: null };
-  for (const install of [corePart, timelinePart, p_takesPart, sheetPart, p_scenePart, helpersPart, p_cutsPart, p_markersPart, p_subsPart, p_mediaPart, p_libraryPart, p_musicPart, p_textPart, p_sfxPart, p_titlesPart, previewPart, renderpanelPart, cmdPart, groupsPart]) install(E);
+  for (const install of [corePart, timelinePart, p_takesPart, sheetPart, p_scenePart, helpersPart, p_cutsPart, p_markersPart, p_subsPart, p_mediaPart, p_libraryPart, p_mediawinPart, p_musicPart, p_textPart, p_sfxPart, p_titlesPart, previewPart, renderpanelPart, cmdPart, groupsPart]) install(E);
   const { cmd } = E;
   const bodyChanged = (...a) => E.bodyChanged(...a);
   const close = (...a) => E.close(...a);
@@ -77,8 +79,9 @@ export function createEditor(ctx) {
   const selectTake = (...a) => E.selectTake(...a);
   const tick = (...a) => E.tick(...a);
   const titlesSynced = (...a) => E.titlesSynced(...a);
+  const assetsSynced = (...a) => E.assetsSynced(...a);
   const voiceChanged = (...a) => E.voiceChanged(...a);
-  const api = { cmd, open, close, tick, drawn, selectTake, jumpTo, bodyChanged, voiceChanged, flushSave, titlesSynced, get active() { return !!E.S; }, get rendering() { return !!E.S?.rendering; }, get state() { return E.S; } };
+  const api = { cmd, open, close, tick, drawn, selectTake, jumpTo, bodyChanged, voiceChanged, flushSave, titlesSynced, assetsSynced, get active() { return !!E.S; }, get rendering() { return !!E.S?.rendering; }, get state() { return E.S; } };
   E.api = api;
   return api;
 }

@@ -20,14 +20,14 @@
      minutes; mixed old/new files crashed the page on "טוען…" (25.11). So every local module is loaded as file.js?v=N:
      the script below writes the import map (the CDN packages + each file in MODS -> ?v=N) and app.js?v=N is started at
      the end of the body. A new .js file of the page must be added to MODS (tests/rec/version.mjs checks it). -->
-<meta name="rec-version" content="29">
+<meta name="rec-version" content="30">
 <script>
   (function () {
     var V = document.querySelector('meta[name="rec-version"]').content;
-    var MODS = ["app", "avatar", "body", "clipcore", "cuts", "desk", "edit", "editor", "fx", "joins", "layers", "look",
+    var MODS = ["app", "assets", "avatar", "body", "clipcore", "cuts", "desk", "edit", "editor", "fx", "joins", "layers", "links", "look",
       "mapping", "music", "pc", "recorder", "render", "seq", "sfx", "studio", "subs", "take", "text", "ticket", "titles",
       "tracking", "ui_icons", "video", "voice",
-      "editor/cmd", "editor/core", "editor/groups", "editor/helpers", "editor/p_cuts", "editor/p_library", "editor/p_markers", "editor/p_media",
+      "editor/cmd", "editor/core", "editor/groups", "editor/helpers", "editor/p_cuts", "editor/p_library", "editor/p_markers", "editor/p_media", "editor/p_mediawin",
       "editor/p_music", "editor/p_scene", "editor/p_sfx", "editor/p_subs", "editor/p_takes", "editor/p_text", "editor/p_titles",
       "editor/preview", "editor/renderpanel", "editor/sheet", "editor/timeline", "editor/util"];
     var map = { imports: {
@@ -328,6 +328,29 @@
   .ed-clips { display: flex; flex-direction: column; gap: 6px; }
   .ed-clip { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--line); padding-top: 6px; }
   .ed-clip b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* session 6: the media window (editor/p_mediawin.js, sketch design/rec/png/p2_media.png) */
+  .mw-tabs { width: 100%; box-sizing: border-box; }
+  .mw-tabs button { flex: 1; padding: 8px 6px; font-size: 13px; }
+  .mw-acts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .mw-acts button { padding: 10px 6px; font-size: 14px; border-radius: 12px; }
+  .mw-linkrow { display: flex; gap: 8px; }
+  .mw-linkrow input { flex: 1; min-width: 0; }
+  .mw-tags { justify-content: flex-start; }
+  .mw-tags input { width: 7em; padding: 6px 10px; font-size: 13px; }
+  .mw-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .mw-tile { display: flex; flex-direction: column; align-items: stretch; gap: 3px; padding: 0; background: none; border: 0; text-align: start; color: var(--cream); }
+  .mw-pic { position: relative; aspect-ratio: 1; border-radius: 12px; overflow: hidden; display: grid; place-items: center; font-size: 26px;
+    background: repeating-conic-gradient(rgba(255,255,255,.06) 0 25%, transparent 0 50%) 0 0 / 16px 16px, var(--ink); border: 2px solid transparent; }
+  .mw-pic img { width: 100%; height: 100%; object-fit: contain; }
+  .mw-vid { position: absolute; inset-inline-start: 6px; bottom: 6px; font-style: normal; font-size: 12px; background: rgba(0,0,0,.6); border-radius: 6px; padding: 1px 5px; }
+  .mw-tile[aria-pressed="true"] .mw-pic { border-color: var(--hot); }
+  .mw-tile b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mw-tile small { font-size: 11px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mw-foot { position: sticky; bottom: 0; z-index: 1; display: flex; gap: 8px; align-items: center; padding: 10px 0 4px; background: var(--card); border-top: 1px solid var(--line); }
+  .mw-foot > button { flex: 1; padding: 12px 8px; border-radius: 14px; }
+  .mw-foot > .mw-icon { flex: 0 0 52px; }
+  .mw-star { flex-direction: column; align-items: stretch; }
+  .mw-star .chips { justify-content: flex-start; }
   #ed-head { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; background: var(--raspberry); pointer-events: none; z-index: 3; }
   /* the item panel: one shape for every kind (group icon, kind, time; הזז לסמן · מחק · סיום). Phone: a sheet in the
      group bar's place under the strips (the preview shrinks), so the playhead can still be moved while it is open
@@ -610,7 +633,7 @@
       <button id="ed-add-subs" class="tile" data-g="text"><i data-i="subs"></i><b>כתוביות</b><small>מהתמלול</small></button>
       <button id="ed-add-bg" class="tile" data-g="media"><i data-i="media"></i><b>רקע</b><small>צבע, תמונה, וידאו</small></button>
       <button id="ed-add-img" class="tile" data-g="media"><i data-i="upload"></i><b>תמונה קופצת</b><small>מהטלפון</small></button>
-      <button id="ed-add-lib" class="tile" data-g="media"><i data-i="folder"></i><b>מדיה</b><small>הקליפים של הסטודיו</small></button>
+      <button id="ed-add-lib" class="tile" data-g="media"><i data-i="folder"></i><b>מדיה</b><small>הדבקה, קישור, המאגר</small></button>
       <button id="ed-add-fx" class="tile" data-g="fx"><i data-i="fx"></i><b>אפקט</b><small>בנקודת הסמן</small></button>
       <button id="ed-add-music" class="tile" data-g="sound"><i data-i="sound"></i><b>מוזיקה</b><small>לכל הסרטון</small></button>
       <button id="ed-add-sfx" class="tile" data-g="sound"><i data-i="speaker"></i><b>אפקט סאונד</b><small>בנקודת הסמן</small></button>

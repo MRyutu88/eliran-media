@@ -13,6 +13,7 @@ import { createEditor } from "./editor.js";
 import { mediaIds } from "./layers.js";
 import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, buryPreset, checkSettings, sameSettings, PRESET_FILE } from "./body.js";
 import { createStudio } from "./studio.js";
+import { createAssets } from "./assets.js";
 import { createTicket } from "./ticket.js";
 import { desk, initDesk } from "./desk.js";
 import { createPC } from "./pc.js";
@@ -828,6 +829,10 @@ function stopReplay() {
 }
 
 const pc = createPC(); // this computer's studio server (pc.js), used only after "🔌 לחבר"
+// session 6: the asset library ("המאגר שלי", assets.js), shared through the studio repo (studio.js syncAssets)
+const assets = createAssets({ idb, putMedia, getMedia, changed: () => studioNow()?.presetsChanged(),
+  fetchFile: (e) => studioNow()?.assetFile(e) });
+window.__rec.assets = assets; // the tests (tests/rec/media_test.py)
 // ---- editor ("ערוך": timeline on a take, offline render; editor.js) -------------------------------------------------
 const editor = createEditor({
   stage,
@@ -838,6 +843,9 @@ const editor = createEditor({
   library: { list: () => studio.libraryList(), get: (lib) => studio.libraryClip(lib) },
   tracks: { list: () => studio.musicList(), get: (id) => studio.musicTrack(id) },
   pc,
+  assets, // session 6: the media window (editor/p_mediawin.js)
+  studio: { connected: () => !!studioNow()?.connected(), requestImage: (url) => studioNow().requestImage(url),
+            requestDownload: (url) => studioNow().requestDownload(url) },
   rerecord: (rec, info) => startRedo(rec, info), // version 21: "🎙 הקלט מחדש" on a take in the editor
   // version 23: the title presets go through the studio repo like the motion presets (studio.js syncTitles)
   titlesChanged: () => studioNow()?.presetsChanged(), refreshTitles: () => studioNow()?.refreshPresets(),
@@ -1164,7 +1172,8 @@ ui.setReset.onclick = () => {
 const studio = createStudio({ idb, allTakes, putTake, putMedia, getMedia, openEditor: (t) => openEditor(t), openSettings, download, say, setTranscript, pc, importTake,
   // version 22: the motion presets go through the studio repo (studio.js syncPresets, body.js mergePresets)
   presets: { get: () => presets, set: (p) => { presets = p; savePresets(presets); paintPresets(); } },
-  titles: { get: loadTitles, set: (p) => { saveTitles(p); editor.titlesSynced(); } } });
+  titles: { get: loadTitles, set: (p) => { saveTitles(p); editor.titlesSynced(); } },
+  assets, assetsSynced: () => editor.assetsSynced?.() });
 initDesk({ editor, importTakes, addClips: (files) => studio.addClips(files), say,
   live: { active: () => !!liveRec, toggle: () => (liveRec?.paused ? (countdown ? finishCount() : resumeRec()) : pauseRec()), retake: retakeRec, stop: () => ui.record.click() } });
 

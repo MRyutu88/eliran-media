@@ -82,6 +82,7 @@ export function install(E) {
       if (E.S.cutA != null) { E.S.cutA = null; draw(); sheet(); } else if (E.S.sel) select(null);
     },
     drop,
+    paste: (files, text) => E.paste(files, text), // session 6 (desk.js Ctrl+V): the media window
   };
 
   // version 21: after "🎙 הקלט מחדש" the page reopens the take on its new version

@@ -33,6 +33,11 @@
 //     A change here pushes 1.5 s later (presetsChanged); opening "🕺 תנועה" re-reads at most every 20 s (refreshPresets).
 //   - the title presets (version 23): titles.json = titles.js sharedTitles(), the same way (mergeTitles); opening
 //     "⭐ כותרות" in the editor re-reads.
+//   - the asset library (session 6, assets.js): assets/index.json + assets/<file>; every sync merges the index with this
+//     browser's (newest per id, tombstones stay), pushes the files the repo lacks and the index when it differs, and
+//     drops the files of deleted items. Files come down only when used (assetFile). "קישור" with the PC off asks the
+//     PC for a picture the browser cannot fetch: requests/<req>.json kind "image" (requestImage); the PC's sync puts it
+//     in the library.
 // Git Data API only (blobs, trees, commits, refs): GitHub refuses blobs over ~40 MB, so a file over PART is stored as
 // <path>.000, .001, ... and joined when read (scripts/studio_sync.py does the same). The token (fine-grained, Contents
 // read/write on eliran-studio only) is kept in this browser's localStorage and goes only to api.github.com.
@@ -41,6 +46,7 @@ import { libClips } from "./edit.js";
 import { desk } from "./desk.js";
 import { mergePresets, sharedPresets, samePresets, checkPresets } from "./body.js";
 import { mergeTitles, sharedTitles, sameTitles, checkTitles } from "./titles.js";
+import { checkIndex, mergeAssets, sameIndex } from "./assets.js";
 
 const CFG_KEY = "eliran-studio", STATE_KEY = "eliran-studio-state";
 const REPO = "MRyutu88/eliran-studio", API = "https://api.github.com", PART = 32 * 2 ** 20;
@@ -177,7 +183,7 @@ export function createStudio(ctx) {
     sync: document.getElementById("st-sync"), close: document.getElementById("st-close"), btn: document.getElementById("studio-btn") };
   let cfg = loadCfg(), api = cfg.token ? makeApi(cfg) : null, state = loadState();
   const emptyRemote = () => ({ head: null, tree: null, requests: [], media: {}, projects: [], received: new Set(), transcripts: new Map(),
-    edits: new Map(), clouds: new Set(), wants: new Set(), config: {}, music: [], presets: null, titles: null, at: 0 });
+    edits: new Map(), clouds: new Set(), wants: new Set(), config: {}, music: [], presets: null, titles: null, assets: null, at: 0 });
   let remote = emptyRemote();
   let clips = new Map(); // lib -> local clip record (without the blob)
   let sending = null, busy = false, inflight = null, timer = null, lastErr = "", progress = null, viewing = null, viewUrl = null;
@@ -210,7 +216,7 @@ export function createStudio(ctx) {
         const tree = await api.tree(head);
         const requests = [], media = {}, projects = [], received = new Set(), transcripts = new Map();
         const edits = new Map(), clouds = new Set(), wants = new Set(), mine = new Set(Object.values(state.sent).map((s) => s.req));
-        let config = {}, music = [], presets = null, titles = null;
+        let config = {}, music = [], presets = null, titles = null, assets = null;
         for (const [p, e] of Object.entries(tree)) {
           let m;
           if (/^requests\/[\w.-]+\.json$/.test(p)) requests.push(await readJson(e.sha));
@@ -224,15 +230,17 @@ export function createStudio(ctx) {
           else if (p === "config.json") config = (await readJson(e.sha)) || {};
           else if (p === "presets.json") presets = e.sha;
           else if (p === "titles.json") titles = e.sha;
+          else if (p === "assets/index.json") assets = e.sha;
           else if (p === "music/library.json") music = ((await readJson(e.sha))?.tracks || []).filter((x) => x?.id && x?.file);
         }
         requests.sort((a, b) => (b.at || 0) - (a.at || 0));
         projects.sort((a, b) => (b.updated || 0) - (a.updated || 0));
-        remote = { head: head.commit, tree, requests, media, projects, received, transcripts, edits, clouds, wants, config, music, presets, titles, at: Date.now() };
+        remote = { head: head.commit, tree, requests, media, projects, received, transcripts, edits, clouds, wants, config, music, presets, titles, assets, at: Date.now() };
       } else remote.at = Date.now();
       lastErr = "";
       await syncPresets();
       await syncTitles();
+      await syncAssets();
       await loadClips();
       // the transcripts of this phone's sent takes go onto the takes (once; a newer one replaces it)
       for (const [takeId, s] of Object.entries(state.sent)) {
@@ -272,6 +280,37 @@ export function createStudio(ctx) {
     const out = sharedTitles(merged);
     if (theirs ? JSON.stringify(sharedTitles(checkTitles(theirs))) === JSON.stringify(out) : !out.list.length && !out.deleted.length) return;
     await putJson("titles.json", out, `title presets from ${desk() ? "the PC" : "the phone"} (${out.list.length})`);
+  }
+  // the asset library (session 6, assets.js): the same merge, plus the files
+  async function syncAssets() {
+    if (!ctx.assets) return;
+    const theirs = remote.assets ? checkIndex(await readJson(remote.assets)).list : [];
+    const merged = mergeAssets(await ctx.assets.index(), theirs);
+    if (await ctx.assets.apply(merged)) ctx.assetsSynced?.();
+    const changes = {}, live = new Map(merged.filter((e) => !e.deleted).map((e) => [e.id, e]));
+    const has = (path) => !!remote.tree?.[path] || api.parts(remote.tree || {}, path).length > 0;
+    for (const r of await ctx.assets.withFiles()) {
+      const e = live.get(r.id), path = `assets/${r.file}`;
+      if (e && e.file === r.file && !has(path)) Object.assign(changes, await api.write(path, r.blob));
+    }
+    for (const x of theirs) { // a deleted item's file goes from the repo
+      if (!x.file || live.has(x.id)) continue;
+      const path = `assets/${x.file}`;
+      if (remote.tree?.[path]) changes[path] = null;
+      for (const q of api.parts(remote.tree || {}, path)) changes[q] = null;
+    }
+    if (!Object.keys(changes).length && (remote.assets ? sameIndex(merged, theirs) : !merged.length)) return;
+    if ((await api.head()).commit !== remote.head) { remote.head = null; presetsChanged(); return; } // the PC wrote: merge again
+    changes["assets/index.json"] = await api.putBlob(new Blob([JSON.stringify(checkIndex({ list: merged }), null, 1)], { type: "application/json" }));
+    await api.commit(changes, `assets from ${desk() ? "the PC" : "the phone"} (${live.size})`);
+    remote.head = null; // the next sync re-reads the tree
+  }
+  // the file of a library item, from the repo (assets.js blobOf keeps it here after)
+  async function assetFile(e) {
+    if (!api) return null;
+    if (!remote.tree) await sync({ quiet: true });
+    if (!remote.tree) return null;
+    return api.read(remote.tree, `assets/${e.file}`, e.type);
   }
   let presetTimer = null;
   function presetsChanged() {
@@ -432,6 +471,20 @@ export function createStudio(ctx) {
     saveState();
     remote.requests.unshift(body);
     remote.head = null; // the next sync re-reads the tree
+    return id;
+  }
+
+  // a picture the browser could not fetch (CORS) and no PC is connected here: the PC's sync fetches it into the library
+  async function requestImage(url, note) {
+    const id = newId("r"), now = Date.now();
+    const body = { format: "eliran-studio-request", version: 1, id, kind: "image", url, note: note || "", by: desk() ? "pc" : "phone",
+      at: now, status: "new", updated: now };
+    const sha = await api.putBlob(new Blob([JSON.stringify(body, null, 1)], { type: "application/json" }));
+    await api.commit({ [`requests/${id}.json`]: sha }, `${desk() ? "browser" : "phone"}: image request ${id}`);
+    state.requests[id] = { at: now, url };
+    saveState();
+    remote.requests.unshift(body);
+    remote.head = null;
     return id;
   }
 
@@ -1029,5 +1082,5 @@ export function createStudio(ctx) {
   if (api) setTimeout(async () => { await loadClips().catch(() => {}); sync({ quiet: true }); }, 4000);
   window.__studio = { sync, open, close, received, editState, get remote() { return remote; }, get state() { return state; }, get clips() { return clips; }, get busy() { return busy; }, cfg: () => cfg };
   return { addClips, open, close, sync, get, openFor, buildSettings, sent: (id) => state.sent[id] || null, loadClips, received, libraryList, libraryClip, musicList, musicTrack,
-    presetsChanged, refreshPresets, connected: () => !!api };
+    presetsChanged, refreshPresets, connected: () => !!api, requestDownload: (url, note) => requestDownload(url, null, null, note), requestImage, assetFile };
 }

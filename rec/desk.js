@@ -1,5 +1,6 @@
 // The computer's ways into the page (version 18, studio plan session 7): keyboard shortcuts and the mouse wheel in the
-// editor, and files dragged in from the computer. The wide layout itself is CSS (index.html, min-width 1024px).
+// editor, files dragged in from the computer, and Ctrl+V of a picture or a link (session 6 of docs/upgrade_plan.md).
+// The wide layout itself is CSS (index.html, min-width 1024px).
 // Keys are matched by their place (e.code), so they work with a Hebrew keyboard layout too.
 export const desk = () => matchMedia("(min-width: 1024px)").matches;
 
@@ -97,4 +98,14 @@ export function initDesk(ctx) {
     else { ctx.say("תמונות ומוזיקה גוררים לתוך העורך (✂ ערוך על הקלטה).", true); setTimeout(() => ctx.say(""), 4000); }
   });
   const clamp = (v) => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
+
+  // ---- Ctrl+V in the editor (session 6, the media window): a picture or a file goes into the project (as a pop-up when
+  // the window is closed), a link is brought by the media window (links.js). Not while typing in a field.
+  addEventListener("paste", (e) => {
+    if (!editing() || overlay() || typing(e.target)) return;
+    const files = [...(e.clipboardData?.files || [])], text = e.clipboardData?.getData("text/plain") || "";
+    if (!files.length && !/https?:\/\//i.test(text)) return;
+    e.preventDefault();
+    editor.cmd.paste(files, text);
+  });
 }

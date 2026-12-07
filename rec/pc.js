@@ -1,6 +1,7 @@
 // The studio server of this computer (version 18, studio plan session 7): scripts/studio.py `serve` (the logon task's
 // `sync` serves it too) on 127.0.0.1:8790. Used only after "🔌 לחבר" in 🎬 סטודיו, so a phone never asks for it:
-// browse the whole library, download a clip now, transcribe a take now, and get a take the phone sent, without GitHub.
+// browse the whole library, download a clip now, transcribe a take now, and get a take the phone sent, without GitHub;
+// since session 6 also a picture from a link the browser may not fetch (image).
 // Chrome may ask the user to allow the page to reach this device. localStorage "eliran-pc" {on, base (tests only)}.
 const KEY = "eliran-pc", BASE = "http://127.0.0.1:8790";
 
@@ -55,6 +56,11 @@ export function createPC() {
       if (j.status === "failed") throw new Error(j.error || "ההורדה נכשלה");
     }
   }
+  // A picture the browser may not fetch (CORS), or a page's og:image (session 6, the media window) -> {blob, src}.
+  async function image(url) {
+    const r = await call("/api/image", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) }, 30_000);
+    return { blob: await r.blob(), src: r.headers.get("X-Source") || url };
+  }
   // The raw voice of a take -> {words [{w, t, d}] (ms from the voice's start), lang, model}.
   const transcribe = (voice) => json("/api/transcribe", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: voice }, 0);
   // The performance file of a take the phone sent, or null.
@@ -62,5 +68,5 @@ export function createPC() {
     try { return await (await call(`/api/take/${encodeURIComponent(id)}`, {}, 0)).blob(); }
     catch (e) { if (e.status === 404) return null; throw e; }
   }
-  return { connect, disconnect, library, clip, download, transcribe, take, get on() { return !!cfg.on; } };
+  return { connect, disconnect, library, clip, download, image, transcribe, take, get on() { return !!cfg.on; } };
 }
