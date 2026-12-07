@@ -30,6 +30,26 @@ export function install(E) {
 
   const urls = new Map(); // object URLs of tiles: "p:<mid>" / "a:<id>:<file>" (small, kept for the page's life)
   const urlOf = (key, blob) => { if (!urls.has(key)) urls.set(key, URL.createObjectURL(blob)); return urls.get(key); };
+  // The tile's checker under a transparent picture: light (most logos are dark), dark for a light picture (a white
+  // logo). Measured once per picture on a 24 px copy: the mean brightness of its visible pixels.
+  const light = new Map(); // src -> true (a light picture)
+  function picImg(pic, src) {
+    const i = el("img"); i.src = src; i.alt = ""; i.loading = "lazy";
+    const mark = () => pic.classList.toggle("dark", !!light.get(src));
+    if (light.has(src)) mark();
+    else i.onload = () => {
+      try {
+        const c = document.createElement("canvas"); c.width = c.height = 24;
+        const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(i, 0, 0, 24, 24);
+        const d = g.getImageData(0, 0, 24, 24).data;
+        let sum = 0, n = 0;
+        for (let k = 0; k < d.length; k += 4) if (d[k + 3] > 80) { sum += 0.2126 * d[k] + 0.7152 * d[k + 1] + 0.0722 * d[k + 2]; n++; }
+        light.set(src, n > 0 && n < 24 * 24 * 0.9 && sum / n > 190); // an opaque picture covers its checker anyway
+      } catch { light.set(src, false); }
+      mark();
+    };
+    pic.append(i);
+  }
   // the window's state on the open editor
   function st() {
     return (E.S.mw ??= { tab: "project", sel: null, q: "", tag: "", added: [], meta: new Map(), assets: null, note: "", bad: false,
@@ -264,7 +284,7 @@ export function install(E) {
     const sel = mw.sel && `${mw.sel.type}:${mw.sel.id}` === key;
     b.setAttribute("aria-pressed", String(!!sel));
     const pic = el("span", "mw-pic");
-    if (img) { const i = el("img"); i.src = img; i.alt = ""; i.loading = "lazy"; pic.append(i); } else pic.append(el("span", "", video ? "🎬" : "🖼"));
+    if (img) picImg(pic, img); else pic.append(el("span", "", video ? "🎬" : "🖼"));
     if (video) pic.append(el("i", "mw-vid", "▶"));
     b.append(pic, el("b", "", name || ""), el("small", "", sub || ""));
     return b;
@@ -286,7 +306,7 @@ export function install(E) {
         if (!blob) return;
         const u = urlOf(`a:${a.id}:${a.file}`, blob), pic = b.querySelector(".mw-pic");
         a.here = true;
-        if (pic) { const i = el("img"); i.src = u; i.alt = ""; pic.replaceChildren(i); }
+        if (pic) { pic.replaceChildren(); picImg(pic, u); }
       }).catch((e) => console.warn("asset", a.id, e));
     }
     b.onclick = () => { mw.sel = { type: "asset", id: a.id }; mw.star = false; sheet(); };
