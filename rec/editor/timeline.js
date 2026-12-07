@@ -1,7 +1,7 @@
 // The editor (editor.js), the strips: place(), draw(), zoom, dragging blocks and edges.
 // Moved out of the one createEditor closure in version 28 (upgrade plan, session 4); E = the editor's shared
 // context (editor.js): E.S the open editor, E.ui, E.ctx, and every module's functions.
-import { COLORS, EFFECTS, DIRS, SHOTS, pendingClips } from "../edit.js";
+import { COLORS, EFFECTS, DIRS, SHOTS, LIGHTS, pendingClips } from "../edit.js";
 import { track, bump } from "../seq.js";
 import { joinsOf } from "../joins.js";
 import { layoutOf, LAYOUTS } from "../layers.js";
@@ -46,8 +46,13 @@ export function install(E) {
       E.S.rangeEl.style.right = `${lo * k}px`; E.S.rangeEl.style.width = `${Math.max(2, (hi - lo) * k)}px`;
     }
   }
-  const isCustom = (k) => Math.abs((k.zoom ?? 1) - 1) > 0.01 || Math.abs(k.panX || 0) > 0.005 || Math.abs(k.panY || 0) > 0.005;
-  const camName = (k) => (isCustom(k) ? "מותאם" : SHOTS[k.shot] || "מלא");
+  // An Eliran key off its framing preset (moved, resized or tilted) = "חופשי" (version 33, was the camera's "מותאם").
+  const isCustom = (k) => Math.abs((k.size ?? 1) - 1) > 0.01 || Math.abs(k.x || 0) > 0.005 || Math.abs(k.y || 0) > 0.005
+    || Math.abs(k.rot || 0) > 0.5;
+  const IDLE_ICON = { float: "〰", swing: "↺", pulse: "◉" };
+  const camName = (k, prev) => (isCustom(k) ? "חופשי" : SHOTS[k.shot] || "מלא")
+    + ((k.light || "normal") !== (prev?.light || "normal") || (!prev && k.light && k.light !== "normal") ? " ☀ " + LIGHTS[k.light || "normal"] : "")
+    + (IDLE_ICON[k.idle] && k.idle !== prev?.idle ? " " + IDLE_ICON[k.idle] : "");
   // Pending clips (approved: false) by media id: the slots that show them.
   const pendingIds = () => new Set(pendingClips(E.S.edit).map((c) => (c.start ? E.S.edit.bg0vid || E.S.edit.bg0img : c.item.vid || c.item.img)).filter(Boolean));
   function draw() {
@@ -67,7 +72,7 @@ export function install(E) {
     }
     // session 5: the strips in their groups (util.js GROUPS); a strip with nothing in it is left out, and so is a group
     // with no strips; the gutter shows each group's icon (and name on a computer) at the start of its strips
-    const has = { takes: true, camera: true, bg: true, text: !!edit.texts.length, subs: !!E.S.pages.length, media: !!edit.media.length,
+    const has = { takes: true, eliran: true, bg: true, text: !!edit.texts.length, subs: !!E.S.pages.length, media: !!edit.media.length,
                   effects: !!edit.effects.length, music: !!edit.music, sfx: hasSfx };
     const rows = {}, gut = [];
     let y = RULER;
@@ -130,12 +135,12 @@ export function install(E) {
       it.classList.add("img");
     };
     const pendMark = (it, mid) => { if (mid && pend.has(mid)) { it.classList.add("pending"); it.textContent = "⏳ " + it.textContent; } };
-    // camera: the start view, then each key with its move
-    const keys = [...edit.camera].sort((a, b) => a.t - b.t);
-    item("camera", "cam0", 0, Math.min(keys[0]?.t ?? dur, 1500), "פתיחה: " + camName(edit.cam0), "#8f63c2", "#fff");
-    for (const key of keys) item("camera", key.id, key.t, key.t + (key.move || 0), `${camName(key)}${key.move ? "" : " ✂"}`, "#C77DFF");
+    // Eliran: the start, then each key with its move (☀ where the light changes, the motion's mark where it starts)
+    const keys = [...edit.eliran].sort((a, b) => a.t - b.t);
+    item("eliran", "eliran0", 0, Math.min(keys[0]?.t ?? dur, 1500), "פתיחה: " + camName(edit.eliran0), "#8f63c2", "#fff");
+    keys.forEach((key, i) => item("eliran", key.id, key.t, key.t + (key.move || 0), `${camName(key, i ? keys[i - 1] : edit.eliran0)}${key.move ? "" : " ✂"}`, "#C77DFF"));
     // effects
-    for (const e of edit.effects) item("effects", e.id, e.t, e.t + e.dur, EFFECTS[e.type]?.name + (e.dir && (e.type === "enter" || e.type === "exit") ? " " + DIRS[e.dir] : ""), EFFECTS[e.type]?.screen ? "#FF9F5A" : "#FFC79A"); // session 5: the effects group's orange (screen effects the stronger one)
+    for (const e of edit.effects) item("effects", e.id, e.t, e.t + e.dur, (e.type === "react" ? (e.img ? "🖼 " : (e.emoji || "") + " ") : "") + EFFECTS[e.type]?.name + (e.dir && (e.type === "enter" || e.type === "exit") ? " " + DIRS[e.dir] : ""), EFFECTS[e.type]?.screen ? "#FF9F5A" : "#FFC79A"); // session 5: the effects group's orange (screen effects the stronger one)
     // background: segments to the next change
     const bgs = [...edit.bg].sort((a, b) => a.t - b.t);
     const segs = [{ id: "bg0", t: 0, color: edit.bg0, grad: edit.bg0grad, img: edit.bg0img, vid: edit.bg0vid, layout: edit.bg0layout, vto: edit.bg0vto }, ...bgs];

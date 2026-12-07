@@ -264,6 +264,59 @@ export function drawBurst(g, w, kind, box, age, seed) {
   g.restore();
 }
 
+// ---- reactions (version 33): emoji or a library picture flying over the frame, from the effects strip ---------------
+// e = {id, t, dur, type: "react", emoji | img, dir: "up" | "burst" | "rain", n, size}; age = ms since e.t; bmp = the
+// edit's bitmaps (img = a media id). The emoji is drawn by the browser's own emoji font, so a phone (Noto) and the PC
+// render (Segoe) show slightly different faces.
+const emojiSprites = new Map();
+function emojiSprite(ch) {
+  if (emojiSprites.has(ch)) return emojiSprites.get(ch);
+  const S = 128, c = mkCanvas(S, S), g = c.getContext("2d");
+  g.font = `${Math.round(S * 0.78)}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+  g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(ch, S / 2, S / 2 + S * 0.04);
+  emojiSprites.set(ch, c);
+  return c;
+}
+export function drawReaction(g, w, h, e, age, bmp) {
+  const dur = e.dur || 2000;
+  if (age < 0 || age > dur) return;
+  const src = e.img ? bmp?.get?.(e.img) : e.emoji ? emojiSprite(e.emoji) : null;
+  if (!src) return;
+  const ar = e.img ? (src.width || 1) / (src.height || 1) : 1;
+  const p = age / dur, U = w, n = Math.max(1, Math.min(60, Math.round(e.n || 24))), r = rng(seedOf(e.id || "react"));
+  const dir = e.dir || "up", base = U * 0.11 * (e.size || 1);
+  g.save();
+  for (let i = 0; i < n; i++) {
+    const rx = r(), ry = r(), rs = r(), rr = r(), rl = r(), ph = r() * TAU;
+    let lag, life;
+    if (dir === "burst") { lag = rl * 0.18; life = 0.82; } else if (dir === "rain") { lag = rl * 0.55; life = 0.45; } else { lag = rl * 0.45; life = 0.55; }
+    const q = (p - lag) / life;
+    if (q <= 0 || q >= 1) continue;
+    const s = base * (0.65 + 0.7 * rs) * (q < 0.12 ? outCubic(q / 0.12) : 1);
+    let x, y, rot = 0, alpha = 1 - smooth(clamp01((q - 0.75) / 0.25));
+    if (dir === "burst") { // out from the middle, then falling
+      const an = (i + rx * 0.8) / n * TAU, v = U * (0.35 + 0.45 * ry);
+      x = w / 2 + Math.cos(an) * v * outCubic(q); y = h * 0.46 + Math.sin(an) * v * outCubic(q) * 0.9 + h * 0.35 * q * q;
+      rot = (rr - 0.5) * 4 * q;
+    } else if (dir === "rain") { // from above the frame down past its bottom
+      x = w * (0.06 + 0.88 * rx) + Math.sin(q * 5 + ph) * U * 0.02; y = -s + (h + 2 * s) * q;
+      rot = (rr - 0.5) * 1.6 * q + Math.sin(q * 4 + ph) * 0.15;
+    } else { // up: from the bottom edge, swaying, fading near the top
+      x = w * (0.08 + 0.84 * rx) + Math.sin(q * 6 + ph) * U * 0.035; y = h + s - (h * (0.75 + 0.3 * ry) + s) * q;
+      rot = Math.sin(q * 5 + ph) * 0.22;
+    }
+    g.save(); g.globalAlpha = alpha; g.translate(x, y); g.rotate(rot);
+    const dw = ar >= 1 ? s : s * ar, dh = ar >= 1 ? s / ar : s;
+    g.drawImage(src, -dw / 2, -dh / 2, dw, dh);
+    g.restore();
+  }
+  g.restore();
+}
+export function drawReactions(g, w, h, effects, t, bmp) {
+  for (const e of effects || []) if (e.type === "react" && t >= e.t && t <= e.t + (e.dur || 2000)) drawReaction(g, w, h, e, t - e.t, bmp);
+}
+
 // ---- the live background of a background segment -----------------------------------------------------------------
 export const AMBS = { none: "ללא", bokeh: "בוקה", sparkle: "נצנוצים", grain: "גרעין", paper: "נייר", dots: "נקודות", checks: "משבצות" };
 // light and dark colors for a segment (its category, else cream and ink)

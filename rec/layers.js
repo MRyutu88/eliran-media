@@ -13,7 +13,7 @@ import { textCanvas, charCount, REF } from "./text.js";
 import { drawSubs } from "./subs.js";
 import { softLimit } from "./music.js";
 import { fillGrad, seedOf } from "./look.js";
-import { screenAt, drawSpeed, drawFlash, applyGlitch, applyImpact, idleAt, letterAt, drawBurst, BURST_MS, drawAmbient, hash } from "./fx.js";
+import { screenAt, drawSpeed, drawFlash, applyGlitch, applyImpact, idleAt, letterAt, drawBurst, BURST_MS, drawAmbient, hash, drawReactions } from "./fx.js";
 import { sortedT } from "./seq.js";
 
 export const MAX_SIDE = 2048; // decode size cap: enough for 1080x1920 with the slow zoom, small enough for a phone
@@ -45,7 +45,8 @@ const outBounce = (x) => {
   return n * (x -= 2.625 / d) * x + 0.984375;
 };
 
-// Every media id the edit uses (the background segments, the images and pop-up videos, a music file of the user's).
+// Every media id the edit uses (the background segments, the images and pop-up videos, a music file of the user's,
+// the sound effects' files, a reaction's picture).
 export function mediaIds(edit) {
   const ids = new Set();
   if (edit?.bg0img) ids.add(edit.bg0img);
@@ -54,6 +55,7 @@ export function mediaIds(edit) {
   for (const m of edit?.media || []) { if (m.img) ids.add(m.img); if (m.vid) ids.add(m.vid); }
   if (edit?.music?.track?.startsWith("media:")) ids.add(edit.music.track.slice(6));
   for (const x of edit?.sfx || []) if (String(x.snd).startsWith("media:")) ids.add(x.snd.slice(6)); // version 23
+  for (const x of edit?.effects || []) if (x.type === "react" && x.img) ids.add(x.img); // version 33: a reaction's picture
   return ids;
 }
 
@@ -429,6 +431,7 @@ export function composite(g, w, h, edit, t, gl, bitmaps, opts = {}, videos = nul
   drawImages(g, w, h, edit, t, bitmaps, videos, "front", opts.sel);
   drawSpeed(g, w, h, fx.speed);
   drawTexts(g, w, h, edit, t, "front", opts.sel); // texts on top of everything
+  drawReactions(g, w, h, edit.effects, t, bitmaps); // version 33: and the reactions flying over them
   g.restore();
   applyGlitch(g, fx.glitch);
   applyImpact(g, fx.impact);

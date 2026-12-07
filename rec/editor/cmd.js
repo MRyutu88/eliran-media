@@ -57,12 +57,12 @@ export function install(E) {
     if (skipped) flash(zone === "bg" ? "נכנס רק קובץ אחד כרקע. את השאר אפשר לגרור על Eliran (קופץ)." : "חלק מהקבצים לא נתמכים (תמונה, וידאו או קול).", true);
   }
   // ---- copy / paste / duplicate (session 8): Ctrl+C, Ctrl+V, Ctrl+D on a computer; "⧉ שכפל" / "📋 הדבק כאן" in the item's panel
-  // An item = a block of a strip (a camera key, an effect, a background change, a picture / pop-up video, a text, a marker, a
+  // An item = a block of a strip (an Eliran key, an effect, a background change, a picture / pop-up video, a text, a marker, a
   // sound effect). The copy is kept in E.clip (inside the page: it also works between two takes of the editor, and no
   // permission prompt on the phone); a paste is a new item (new id) at the playhead, selected, one undo step.
-  const LISTS = { camera: "camera", effects: "effects", bg: "bg", media: "media", text: "texts", marker: "markers", sfx: "sfx" };
-  const copyable = (id) => !!E.S && !!id && id !== "cam0" && id !== "bg0" && !PANELS.includes(id) && !!LISTS[kindOf(id)] && !!find(id);
-  const NAMES = { camera: "מפתח מצלמה", effects: "אפקט", bg: "שינוי רקע", media: "תמונה", text: "טקסט", marker: "סמן", sfx: "אפקט סאונד" };
+  const LISTS = { eliran: "eliran", effects: "effects", bg: "bg", media: "media", text: "texts", marker: "markers", sfx: "sfx" };
+  const copyable = (id) => !!E.S && !!id && id !== "eliran0" && id !== "bg0" && !PANELS.includes(id) && !!LISTS[kindOf(id)] && !!find(id);
+  const NAMES = { eliran: "מפתח אלירן", effects: "אפקט", bg: "שינוי רקע", media: "תמונה", text: "טקסט", marker: "סמן", sfx: "אפקט סאונד" };
   function copyItem(id = E.S?.sel) {
     if (!copyable(id)) return false;
     const kind = kindOf(id);
@@ -120,7 +120,7 @@ export function install(E) {
     del() {
       if (!E.S) return;
       if (E.S.cutA != null) { pause(); addCut(E.S.cutA, E.S.tv); return; }
-      if (E.S.sel && E.S.sel !== "cam0" && E.S.sel !== "bg0" && !PANELS.includes(E.S.sel) && (!FIXED_KINDS.includes(kindOf(E.S.sel)) || ["take", "hold"].includes(kindOf(E.S.sel)))) ui.shDel.onclick();
+      if (E.S.sel && E.S.sel !== "eliran0" && E.S.sel !== "bg0" && !PANELS.includes(E.S.sel) && (!FIXED_KINDS.includes(kindOf(E.S.sel)) || ["take", "hold"].includes(kindOf(E.S.sel)))) ui.shDel.onclick();
     },
     escape() {
       if (!E.S) return;

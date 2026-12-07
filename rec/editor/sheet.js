@@ -1,7 +1,7 @@
-// The editor (editor.js), the items: find / kindOf / select, the sheet's buttons, sheet() (with the camera, effect, image, text and background panels).
+// The editor (editor.js), the items: find / kindOf / select, the sheet's buttons, sheet() (with the Eliran, effect, image, text and background panels).
 // Moved out of the one createEditor closure in version 28 (upgrade plan, session 4); E = the editor's shared
 // context (editor.js): E.S the open editor, E.ui, E.ctx, and every module's functions.
-import { COLORS, EFFECTS, DIRS } from "../edit.js";
+import { COLORS, EFFECTS, DIRS, LIGHTS, ELI_IDLES } from "../edit.js";
 import { bump } from "../seq.js";
 import { shownAt, SEG_KEYS, ANIMS, SLIDE_DIRS, SPOTS } from "../layers.js";
 import { AMTS, AMBS } from "../fx.js";
@@ -56,7 +56,7 @@ export function install(E) {
   // ---- items ---------------------------------------------------------------------------------------------------
   function find(id) {
     const e = E.S.edit;
-    if (id === "cam0") return e.cam0;
+    if (id === "eliran0") return e.eliran0;
     // the start segment: its fields live on the edit as bg0 (the color) and bg0<field> (layers.js SEG_KEYS)
     if (id === "bg0") return new Proxy({}, {
       get: (_, k) => (k === "id" ? "bg0" : k === "t" || k === "fade" ? 0 : k === "color" ? e.bg0 : SEG_KEYS.includes(k) ? e["bg0" + k] : undefined),
@@ -70,15 +70,15 @@ export function install(E) {
     if (String(id).startsWith("sub:")) return E.S.pages[Number(id.slice(4))] || null; // a page of subtitles
     if (String(id).startsWith("take:")) return secOf(id); // version 21: a take (seq.js section)
     if (String(id).startsWith("hold:")) return (e.holds || []).find((x) => x.id === id.slice(5)) || null;
-    return e.camera.find((x) => x.id === id) || e.effects.find((x) => x.id === id) || e.bg.find((x) => x.id === id)
+    return e.eliran.find((x) => x.id === id) || e.effects.find((x) => x.id === id) || e.bg.find((x) => x.id === id)
       || e.media.find((x) => x.id === id) || e.texts.find((x) => x.id === id) || e.cuts.find((x) => x.id === id)
       || e.markers.find((x) => x.id === id) || e.drops.find((x) => x.id === id) || (e.sfx || []).find((x) => x.id === id)
       || (String(id).startsWith("join:") ? e.joins.find((x) => x.id === id.slice(5)) : null) || null;
   }
   const FIXED_KINDS = ["cut", "page", "drop", "join", "take", "hold"];
-  const movable = (id) => id !== "cam0" && id !== "bg0" && !PANELS.includes(id) && !FIXED_KINDS.includes(kindOf(id));
+  const movable = (id) => id !== "eliran0" && id !== "bg0" && !PANELS.includes(id) && !FIXED_KINDS.includes(kindOf(id));
   const kindOf = (id) => (PANELS.includes(id) ? id : String(id).startsWith("sub:") ? "page"
-    : id === "cam0" || E.S.edit.camera.some((x) => x.id === id) ? "camera"
+    : id === "eliran0" || E.S.edit.eliran.some((x) => x.id === id) ? "eliran"
     : E.S.edit.effects.some((x) => x.id === id) ? "effects" : E.S.edit.media.some((x) => x.id === id) ? "media"
     : E.S.edit.texts.some((x) => x.id === id) ? "text" : E.S.edit.cuts.some((x) => x.id === id) ? "cut"
     : E.S.edit.markers.some((x) => x.id === id) ? "marker" : E.S.edit.drops.some((x) => x.id === id) ? "drop"
@@ -107,7 +107,7 @@ export function install(E) {
   }
   ui.shOk.onclick = () => select(null);
   ui.shDel.onclick = () => {
-    const id = E.S.sel; if (!id || id === "cam0" || id === "bg0") return;
+    const id = E.S.sel; if (!id || id === "eliran0" || id === "bg0") return;
     const before = snap();
     if (kindOf(id) === "take") { // the take out of the video: a cut over it ("✂" on the ruler puts it back)
       const sec = find(id);
@@ -120,18 +120,18 @@ export function install(E) {
       E.S.edit.subs.words = E.S.edit.subs.words.filter((w) => !refs.has(w));
       if (!E.S.edit.subs.words.length) E.S.edit.subs = null;
     }
-    for (const list of [E.S.edit.camera, E.S.edit.effects, E.S.edit.bg, E.S.edit.media, E.S.edit.texts, E.S.edit.markers, E.S.edit.sfx || []]) { const i = list.findIndex((x) => x.id === id); if (i >= 0) list.splice(i, 1); }
+    for (const list of [E.S.edit.eliran, E.S.edit.effects, E.S.edit.bg, E.S.edit.media, E.S.edit.texts, E.S.edit.markers, E.S.edit.sfx || []]) { const i = list.findIndex((x) => x.id === id); if (i >= 0) list.splice(i, 1); }
     E.S.sel = null; changed(before); select(null);
   };
   ui.shHere.onclick = () => {
-    const it = find(E.S.sel); if (!it || E.S.sel === "cam0" || E.S.sel === "bg0") return;
+    const it = find(E.S.sel); if (!it || E.S.sel === "eliran0" || E.S.sel === "bg0") return;
     const before = snap();
     if (kindOf(E.S.sel) === "page") shiftPage(it, Math.round(E.S.tv) - it.from); else it.t = Math.round(E.S.tv);
     changed(before); sheet();
   };
 
   // session 5: the panel header's group (colour) and icon per kind of item
-  const KIND_GROUP = { take: "takes", hold: "eliran", cuts: "takes", cut: "takes", drop: "takes", join: "takes", camera: "eliran",
+  const KIND_GROUP = { take: "takes", hold: "eliran", cuts: "takes", cut: "takes", drop: "takes", join: "takes", eliran: "eliran",
     text: "text", titles: "text", subs: "text", words: "text", page: "text", bg: "media", media: "media", library: "media", effects: "fx",
     sfx: "sound", music: "sound", marker: "sound" };
   const KIND_ICON = { take: "film", hold: "hold", cuts: "cut", cut: "cut", drop: "retake", join: "hold", titles: "star", subs: "subs", words: "subs",
@@ -151,7 +151,7 @@ export function install(E) {
     E.S.wordsView = null; // the transcript editor's lane (p_words.js) sets it again when it is the panel
     const id = E.S.sel, it = find(id);
     if (!it) { select(null); return; }
-    const kind = kindOf(id), body = ui.shBody, fixed = id === "cam0" || id === "bg0";
+    const kind = kindOf(id), body = ui.shBody, fixed = id === "eliran0" || id === "bg0";
     body.replaceChildren();
     const g = KIND_GROUP[kind] || "takes";
     ui.shIcon.dataset.g = g;
@@ -178,29 +178,46 @@ export function install(E) {
     if (kind === "page") { ui.shTitle.textContent = `כתוביות · ${at}`; pagePanel(it, body); return; }
     if (kind === "media" && it.approved === false) body.append(...pendingField(it.vid || it.img));
     if (kind === "bg" && it.approved === false) body.append(...pendingField(it.vid || it.img));
-    if (kind === "camera") {
-      ui.shTitle.textContent = `${id === "cam0" ? "אלירן בפתיחה" : "אלירן · מיקום וגודל"} · ${at}`;
+    if (kind === "eliran") { // version 33: Eliran's place, size, tilt, light and motion (docs/phone_recording.md)
+      ui.shTitle.textContent = `${id === "eliran0" ? "אלירן בפתיחה" : "אלירן · מפתח"} · ${at}`;
+      const pct = (v) => `${Math.round(v * 100)}%`;
       body.append(
-        chips("מסגרת", [["body", "מלא"], ["close", "קרוב"]], isCustom(it) ? null : it.shot, (v) => { it.shot = v; it.zoom = 1; it.panX = 0; it.panY = 0; }),
-        slider("זום", 0.5, 3, 0.05, it.zoom ?? 1, (v) => { it.zoom = v; }, ["רחוק", "קרוב"]),
-        slider("הזזה לצדדים", -0.5, 0.5, 0.01, it.panX || 0, (v) => { it.panX = v; }, ["שמאלה", "ימינה"]),
-        slider("גובה", -0.5, 0.5, 0.01, it.panY || 0, (v) => { it.panY = v; }, ["למטה", "למעלה"]),
+        chips("מסגרת", [["body", "גוף"], ["close", "קרוב"], ["free", "חופשי"]], isCustom(it) ? "free" : it.shot, (v) => {
+          if (v === "free") return;
+          Object.assign(it, { shot: v, x: 0, y: 0, size: 1, rot: 0 });
+        }),
+        el("p", "ed-tip", "גוררים את אלירן על המסך כדי להזיז. הפינות = גודל, העיגול = סיבוב. בשתי אצבעות: גודל וסיבוב."),
+        slider("גודל", 0.5, 3, 0.05, it.size ?? 1, (v) => { it.size = v; }, ["קטן", "גדול"], pct),
+        slider("סיבוב", -45, 45, 1, it.rot || 0, (v) => { it.rot = v; }, ["ימינה", "שמאלה"], (v) => `${v}°`),
+        slider("הזזה לצדדים", -0.5, 0.5, 0.01, it.x || 0, (v) => { it.x = v; }, ["שמאלה", "ימינה"]),
+        slider("גובה", -0.5, 0.5, 0.01, it.y || 0, (v) => { it.y = v; }, ["למטה", "למעלה"]),
+        chips("תאורה", Object.entries(LIGHTS), it.light || "normal", (v) => { it.light = v; }),
+        chips("תנועה", Object.entries(ELI_IDLES), it.idle || "none", (v) => { it.idle = v; }),
       );
-      if (!fixed) body.append(
-        chips("מעבר", [[0, "חיתוך"], [300, "0.3 ש׳"], [600, "0.6 ש׳"], [1000, "1 ש׳"], [2000, "2 ש׳"], [4000, "4 ש׳"]], it.move, (v) => { it.move = v; }),
-        chips("תנועה", [["smooth", "רכה"], ["linear", "קבועה"]], it.ease, (v) => { it.ease = v; }),
-      );
+      if (it.idle && it.idle !== "none") body.append(chips("חוזק התנועה", AMTS, it.idleAmt || 1, (v) => { it.idleAmt = v; }));
+      if (!fixed) {
+        body.append(chips("מעבר מהמפתח הקודם", [["smooth", "רך"], ["linear", "חד"], ["jump", "קפיצה"]], it.move ? it.ease || "smooth" : "jump", (v) => {
+          if (v === "jump") { it.move = 0; return; }
+          it.ease = v; if (!it.move) it.move = 600;
+        }));
+        if (it.move) body.append(chips("משך המעבר", [[300, "0.3 ש׳"], [600, "0.6 ש׳"], [1000, "1 ש׳"], [2000, "2 ש׳"], [4000, "4 ש׳"]], it.move, (v) => { it.move = v; }));
+      }
     } else if (kind === "effects") {
-      ui.shTitle.textContent = `אפקט · ${at}`;
+      ui.shTitle.textContent = `${it.type === "react" ? "ריאקשן" : "אפקט"} · ${at}`;
       body.append(chips("סוג", Object.entries(EFFECTS).map(([k, v]) => [k, v.name]), it.type, (v) => {
+        if (v === it.type) return;
+        if (v === "react") E.toReact(it); else if (it.type === "react") E.fromReact(it); // version 33 (editor/p_react.js)
         it.type = v; it.dur = EFFECTS[v].dur;
         if ((v === "enter" || v === "exit") && !it.dir) it.dir = "right";
       }));
-      if (it.type === "enter" || it.type === "exit") body.append(chips("כיוון", Object.entries(DIRS), it.dir, (v) => { it.dir = v; }));
-      body.append(
-        chips("משך", [[300, "0.3 ש׳"], [600, "0.6 ש׳"], [900, "0.9 ש׳"], [1500, "1.5 ש׳"], [2000, "2 ש׳"], [3000, "3 ש׳"]], it.dur, (v) => { it.dur = v; }),
-        chips("עוצמה", [[0.5, "עדין"], [1, "רגיל"], [1.5, "חזק"]], it.strength, (v) => { it.strength = v; }),
-      );
+      if (it.type === "react") E.reactPanel(it, body);
+      else {
+        if (it.type === "enter" || it.type === "exit") body.append(chips("כיוון", Object.entries(DIRS), it.dir, (v) => { it.dir = v; }));
+        body.append(
+          chips("משך", [[300, "0.3 ש׳"], [600, "0.6 ש׳"], [900, "0.9 ש׳"], [1500, "1.5 ש׳"], [2000, "2 ש׳"], [3000, "3 ש׳"]], it.dur, (v) => { it.dur = v; }),
+          chips("עוצמה", [[0.5, "עדין"], [1, "רגיל"], [1.5, "חזק"]], it.strength, (v) => { it.strength = v; }),
+        );
+      }
     } else if (kind === "media") {
       ui.shTitle.textContent = `${it.vid ? "וידאו קופץ" : "תמונה"} · ${at}`;
       const spot = Object.keys(SPOTS).find((k) => Math.abs(SPOTS[k].x - it.x) < 0.01 && Math.abs(SPOTS[k].y - it.y) < 0.01) ?? null;

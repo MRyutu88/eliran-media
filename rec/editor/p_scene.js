@@ -1,7 +1,7 @@
-// The editor (editor.js), adding a camera key, an effect, a background change.
+// The editor (editor.js), adding an Eliran key, an effect, a reaction, a background change.
 // Moved out of the one createEditor closure in version 28 (upgrade plan, session 4); E = the editor's shared
 // context (editor.js): E.S the open editor, E.ui, E.ctx, and every module's functions.
-import { newId, cameraAt, EFFECTS } from "../edit.js";
+import { newId, eliranStateAt, EFFECTS } from "../edit.js";
 import { outView } from "../seq.js";
 import { segAt, layoutOf, VOL, videoTime } from "../layers.js";
 import { CATS, gradOf, gradColor } from "../look.js";
@@ -15,13 +15,15 @@ export function install(E) {
   const select = (...a) => E.select(...a);
   const snap = (...a) => E.snap(...a);
 
-  ui.addCam.onclick = () => {
-    const before = snap(), now = cameraAt(outView(E.S.edit, E.S.dur), E.S.o, stage.shots);
-    // the new key starts as the other framing (the usual "now go close"), keeping nothing custom
-    const cur = [...E.S.edit.camera].filter((x) => x.t <= E.S.tv).sort((a, b) => b.t - a.t)[0] || E.S.edit.cam0;
+  ui.addEliran.onclick = () => {
+    const before = snap(), now = eliranStateAt(outView(E.S.edit, E.S.dur), E.S.o, stage.shots).view;
+    // the new key starts as the other framing (the usual "now go close"), keeping nothing custom; the light and the
+    // motion go on as they are
+    const cur = [...E.S.edit.eliran].filter((x) => x.t <= E.S.tv).sort((a, b) => b.t - a.t)[0] || E.S.edit.eliran0;
     const shot = cur.shot === "close" && !isCustom(cur) ? "body" : (now.dist > stage.shots.close.dist * 1.2 ? "close" : "body");
-    const key = { id: newId(), t: Math.round(E.S.tv), shot, zoom: 1, panX: 0, panY: 0, move: 600, ease: "smooth" };
-    E.S.edit.camera.push(key); changed(before); select(key.id);
+    const key = { id: newId(), t: Math.round(E.S.tv), shot, x: 0, y: 0, size: 1, rot: 0, light: cur.light || "normal",
+                  idle: cur.idle || "none", ...(cur.idleAmt ? { idleAmt: cur.idleAmt } : {}), move: 600, ease: "smooth" };
+    E.S.edit.eliran.push(key); changed(before); select(key.id);
   };
   ui.addFx.onclick = () => {
     const before = snap(), fx = { id: newId(), t: Math.round(E.S.tv), type: "bounce", dur: EFFECTS.bounce.dur, strength: 1 };

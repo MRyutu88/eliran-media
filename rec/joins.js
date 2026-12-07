@@ -5,7 +5,7 @@
 // - smooth: the pose is blended over the join in take.js PoseTrack.atOut (the jump between the pose before and the
 //   pose after fades out over ~300 ms for the head and body, 150 for the eyes/brows, 60 for the mouth, so the lips
 //   stay on the voice), with a blink on a big jump; the hat springs are not reset.
-// - angle: from the join to the next angle join the camera's shot is flipped (edit.js cameraAt flip).
+// - angle: from the join to the next angle join Eliran's shot is flipped (edit.js eliranStateAt flip).
 // - swap: an exit before the join and an entry from the other side after it (virtual effects, edit.js effectsAt extra).
 // - cut: a plain cut (the springs reset), as before version 19.
 // Nothing is stored here: joinsOf(edit) is computed from the edit (cached until the cuts/drops/joins/holds/order change).

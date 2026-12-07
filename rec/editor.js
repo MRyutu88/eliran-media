@@ -38,6 +38,7 @@ import { install as previewPart } from "./editor/preview.js";
 import { install as renderpanelPart } from "./editor/renderpanel.js";
 import { install as cmdPart } from "./editor/cmd.js";
 import { install as groupsPart } from "./editor/groups.js";
+import { install as p_reactPart } from "./editor/p_react.js";
 
 // ctx: {stage, getAudio() -> AudioContext, putTake(rec), storeTake(rec), openResult(rec), say(text, bad),
 //       media: {put(rec), get(id)} (the picked images, videos and music files, app.js "media:<id>"),
@@ -54,7 +55,7 @@ export function createEditor(ctx) {
     more: $("ed-more"), menu: $("ed-menu"), editMe: $("ed-edit-me"),
     zin: $("ed-zin"), zout: $("ed-zout"), set: $("ed-set"), tl: $("ed-tl"), content: $("ed-content"), gutter: $("ed-gutter"),
     groups: $("ed-groups"), tray: $("ed-tray"), trayH: $("ed-tray-h"),
-    addCam: $("ed-add-cam"), addFx: $("ed-add-fx"), addBg: $("ed-add-bg"), addImg: $("ed-add-img"), addText: $("ed-add-text"), pick: $("ed-pick"),
+    addEliran: $("ed-add-eliran"), addFx: $("ed-add-fx"), addReact: $("ed-add-react"), addBg: $("ed-add-bg"), addImg: $("ed-add-img"), addText: $("ed-add-text"), pick: $("ed-pick"),
     addCut: $("ed-add-cut"), addHold: $("ed-add-hold"), addMark: $("ed-add-mark"), addSubs: $("ed-add-subs"), pending: $("ed-pending"),
     pickVid: $("ed-pick-vid"), pickAudio: $("ed-pick-audio"), addMusic: $("ed-add-music"), addLib: $("ed-add-lib"),
     addTitle: $("ed-add-title"), addSfx: $("ed-add-sfx"),
@@ -69,7 +70,7 @@ export function createEditor(ctx) {
   const opts = { size: "1080", fps: 30, ss: 1 };
 
   const E = { ctx, stage, ui, opts, S: null };
-  for (const install of [corePart, timelinePart, p_takesPart, sheetPart, p_scenePart, helpersPart, p_cutsPart, p_markersPart, p_subsPart, p_wordsPart, p_mediaPart, p_libraryPart, p_mediawinPart, p_musicPart, p_textPart, p_sfxPart, p_titlesPart, previewPart, renderpanelPart, cmdPart, groupsPart]) install(E);
+  for (const install of [corePart, timelinePart, p_takesPart, sheetPart, p_scenePart, helpersPart, p_cutsPart, p_markersPart, p_subsPart, p_wordsPart, p_mediaPart, p_libraryPart, p_mediawinPart, p_musicPart, p_textPart, p_sfxPart, p_titlesPart, previewPart, renderpanelPart, cmdPart, groupsPart, p_reactPart]) install(E);
   const { cmd } = E;
   const bodyChanged = (...a) => E.bodyChanged(...a);
   const close = (...a) => E.close(...a);
@@ -81,9 +82,10 @@ export function createEditor(ctx) {
   const tick = (...a) => E.tick(...a);
   const titlesSynced = (...a) => E.titlesSynced(...a);
   const assetsSynced = (...a) => E.assetsSynced(...a);
+  const reactsSynced = (...a) => E.reactsSynced?.(...a);
   const gradsSynced = (...a) => E.gradsSynced?.(...a);
   const voiceChanged = (...a) => E.voiceChanged(...a);
-  const api = { cmd, open, close, tick, drawn, selectTake, jumpTo, bodyChanged, voiceChanged, flushSave, titlesSynced, assetsSynced, gradsSynced, get active() { return !!E.S; }, get rendering() { return !!E.S?.rendering; }, get state() { return E.S; } };
+  const api = { cmd, open, close, tick, drawn, selectTake, jumpTo, bodyChanged, voiceChanged, flushSave, titlesSynced, assetsSynced, gradsSynced, reactsSynced, get active() { return !!E.S; }, get rendering() { return !!E.S?.rendering; }, get state() { return E.S; } };
   E.api = api;
   return api;
 }

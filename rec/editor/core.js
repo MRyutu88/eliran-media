@@ -90,7 +90,7 @@ export function install(E) {
     E.tray?.(null); E.menu?.(false); // session 5: the group tray and the ⋯ menu
     ui.root.hidden = true;
     document.body.classList.remove("editing");
-    stage.place(null);
+    stage.place(null); stage.light(null);
     stage.background(BG);
     stage.frame(stage.framing);
     stage.vrm?.springBoneManager?.reset();

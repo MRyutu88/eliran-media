@@ -1,13 +1,20 @@
-// The edit on a take (docs/phone_recording.md, "Editor"): camera keys, effects and background changes on a timeline.
+// The edit on a take (docs/phone_recording.md, "Editor"): Eliran's keys, effects and background changes on a timeline.
 // Plain data, saved with the take in IndexedDB (take.edit); the editor (editor.js) changes it and the offline render
 // (render.js) reads it. Every time is in ms on the take's clock (0 = the take start, the same t as the performance file).
 //
-// Format "eliran-edit", version 1:
-//   { format, version: 1, updated,
-//     cam0:    {shot, zoom, panX, panY}       the camera before the first key (default: the take's framing)
-//     camera:  [{id, t, shot: "body"|"close", zoom, panX, panY, move, ease}]
-//              from t the camera moves to this view over `move` ms (0 = cut), ease "smooth" (in-out) or "linear".
-//              zoom 1 = the shot as is (2 = twice as close); panX/panY = shift as a fraction of the frame (+ = right/up).
+// Format "eliran-edit", version 1 (version 3 replaced the camera with Eliran's own keys, see below):
+//   { format, version: 3, updated,
+//     eliran0: {shot, x, y, size, rot, light, idle, idleAmt}   Eliran before the first key (default: the take's framing)
+//     eliran:  [{id, t, shot: "body"|"close", x, y, size, rot, light, idle, idleAmt, move, ease}]
+//              from t Eliran moves to this place over `move` ms (0 = a jump), ease "smooth" (in-out) or "linear".
+//              shot = the framing preset; size 1 = the shot as is (2 = twice as big); x / y = Eliran's offset as a
+//              fraction of the frame (+ = right / up); rot = tilt in degrees on the screen (+ = counter-clockwise),
+//              around the middle of the shot. light "normal" | "dramatic" | "warm" | "neon" (avatar.js LIGHTS; blends
+//              over the move, at least 300 ms); idle = his motion from this key, "none" | "float" | "swing" | "pulse"
+//              (fx.js IDLES), idleAmt 0.5 | 1 | 1.5. Missing fields = the defaults (0, 1, "normal", "none").
+//              Version 1/2 had a camera instead: cam0 {shot, zoom, panX, panY} and camera [{id, t, shot, zoom, panX,
+//              panY, move, ease}], panX/panY = the camera's shift (+ = right/up). checkEdit() converts them on load
+//              (size = zoom, x = -panX, y = -panY): the same picture, since the background and the layers are 2D.
 //     effects: [{id, t, dur, type, dir?, strength}]
 //              type "punch" (quick zoom in and back), "bounce" (hops, with squash), "spin" (turn around),
 //              "enter" / "exit" (dir "right" | "left" | "down" | "pop"); after an exit Eliran stays out of frame until
@@ -122,9 +129,10 @@ import { BG } from "./avatar.js";
 import { joinsOf } from "./joins.js";
 import { eliranAt } from "./layers.js";
 import { DEFAULT_CAT, gradColor, ensureGrads, usedGrads } from "./look.js";
+import { idleAt } from "./fx.js";
 import { seqOf, outView, normCuts, allCuts, sortedT } from "./seq.js";
 
-export const EDIT_VERSION = 2;
+export const EDIT_VERSION = 3;
 export const SUB_STYLE = { font: "secular", color: "#FFFDF6", hot: "#FFD23F", size: 0.075, y: 0.52, words: 4 };
 
 // Background colors: the brand palette (templates/brand.css) first, then green for keying.
@@ -141,7 +149,13 @@ export const EFFECTS = {
   shake: { name: "רעידה", dur: 600, screen: true }, flash: { name: "הבזק", dur: 300, screen: true },
   speed: { name: "קווי מהירות", dur: 1500, screen: true }, glitch: { name: "גליץ'", dur: 600, screen: true },
   impact: { name: "פריים אימפקט", dur: 300, screen: true },
+  // version 33: emoji or library pictures flying over the frame (fx.js drawReaction)
+  react: { name: "ריאקשן", dur: 2000, screen: true },
 };
+// Reactions (version 33): what flies, from where, how many. A reaction = {type: "react", emoji | img, dir, n, size}.
+export const REACT_EMOJI = ["😂", "😮", "🔥", "❤️", "👏", "💀", "🎉"];
+export const REACT_DIRS = { up: "מלמטה למעלה", burst: "פיצוץ", rain: "גשם" };
+export const REACT_N = [1, 60];
 export const DIRS = { right: "מימין", left: "משמאל", down: "מלמטה", pop: "צץ" };
 export const SHOTS = { body: "מלא", close: "קרוב" };
 
@@ -151,7 +165,7 @@ export const newId = () => Date.now().toString(36) + (seq++).toString(36);
 export function newEdit(take) {
   const shot = take?.header?.settings?.framing === "close" ? "close" : "body";
   return { format: "eliran-edit", version: EDIT_VERSION, updated: Date.now(),
-           cam0: { shot, zoom: 1, panX: 0, panY: 0 }, camera: [], effects: [], bg0: gradColor(DEFAULT_CAT), bg0grad: DEFAULT_CAT, bg: [], media: [], texts: [],
+           eliran0: { shot, x: 0, y: 0, size: 1, rot: 0, light: "normal", idle: "none" }, eliran: [], effects: [], bg0: gradColor(DEFAULT_CAT), bg0grad: DEFAULT_CAT, bg: [], media: [], texts: [],
            cuts: [], markers: [], subs: null, music: null, sources: [], drops: [], joins: [], holds: [],
            ...(take?.header?.durationMs ? { takeMs: Math.round(take.header.durationMs) } : {}) };
 }
@@ -167,7 +181,7 @@ export function seedEdit(e, header) {
 // Version 21: items placed in take range [a, b) move to start at c (clamped before cEnd): a take recorded again.
 export function moveItems(e, a, b, c, cEnd) {
   const mv = (x) => { if (x.t >= a - 0.5 && x.t < b) x.t = Math.round(Math.max(c, Math.min(cEnd - 100, c + (x.t - a)))); };
-  for (const k of ["camera", "effects", "bg", "media", "texts", "markers", "holds"]) (e[k] || []).forEach(mv);
+  for (const k of ["eliran", "effects", "bg", "media", "texts", "markers", "holds"]) (e[k] || []).forEach(mv);
 }
 // Version 21, "🎙 הקלט מחדש": take info {from, to} was recorded again and appended at take time `at` (take.js
 // appendTake; bHeader = the new recording's header). The old take is set aside as a drop (redo = where the new one
@@ -188,11 +202,22 @@ export function redoEdit(e, info, at, bHeader) {
   moveItems(e, info.from, info.to, at, D);
   return e;
 }
+// Version 3: the camera of version 1/2 -> Eliran's keys (the same picture: the camera only ever moved him, the background
+// and the layers are 2D). Leaves an edit that already has eliran0 alone. scripts/studio_edit.py from_camera() = the same.
+function fromCamera(e) {
+  if (e.eliran0 && !e.cam0 && !e.camera) return;
+  const conv = (c) => ({ shot: c?.shot === "close" ? "close" : "body", x: -(c?.panX || 0), y: -(c?.panY || 0), size: c?.zoom || 1,
+                         rot: 0, light: "normal", idle: "none" });
+  if (!e.eliran0) e.eliran0 = conv(e.cam0);
+  if (!e.eliran) e.eliran = (e.camera || []).map((k) => ({ id: k.id, t: k.t, ...conv(k), move: k.move || 0, ease: k.ease || "smooth" }));
+  delete e.cam0; delete e.camera;
+}
 // A stored or received edit -> the current version (missing lists filled in), null if it is not an edit.
 export function checkEdit(e) {
   if (!e || e.format !== "eliran-edit") return null;
   if (e.version > EDIT_VERSION) throw new Error("edit-too-new");
-  e.camera ??= [];
+  fromCamera(e);
+  e.eliran ??= [];
   e.effects ??= [];
   e.bg ??= [];
   e.media ??= [];
@@ -206,7 +231,7 @@ export function checkEdit(e) {
   e.joins ??= [];
   e.holds ??= [];
   e.sfx ??= [];
-  e.version = EDIT_VERSION; // a version 1 edit has no cuts, so it means the same as version 2
+  e.version = EDIT_VERSION; // a version 1 edit has no cuts (the same as 2); the camera of 1/2 is converted above
   ensureGrads(e); // session 7: the gradients this edit brought along, when this browser lacks them
   return e;
 }
@@ -218,7 +243,7 @@ export function withGrads(e) {
   if (Object.keys(g).length) e.grads = g; else delete e.grads;
   return e;
 }
-export const isEmpty = (e) => !e.camera.length && !e.effects.length && !e.bg.length && !e.media?.length && !e.texts?.length && !e.bg0img && !e.bg0vid
+export const isEmpty = (e) => !e.eliran.length && !e.effects.length && !e.bg.length && !e.media?.length && !e.texts?.length && !e.bg0img && !e.bg0vid
   && !e.cuts?.length && !e.markers?.length && !e.subs?.words?.length && !e.music && !e.sfx?.length;
 
 // Problems in an edit that someone other than the editor wrote (Claude, scripts/studio.py): a list of short English
@@ -229,8 +254,36 @@ export function validateEdit(e) {
   if (!(e.version >= 1 && e.version <= EDIT_VERSION)) bad.push(`version ${e.version} not supported`);
   const num = (v) => typeof v === "number" && Number.isFinite(v);
   const list = (k) => { if (e[k] !== undefined && !Array.isArray(e[k])) { bad.push(`${k} is not a list`); return []; } return e[k] || []; };
-  for (const k of ["camera", "effects", "bg", "media", "texts"])
+  for (const k of ["eliran", "camera", "effects", "bg", "media", "texts"])
     list(k).forEach((x, i) => { if (!num(x?.t)) bad.push(`${k}[${i}].t missing`); });
+  // version 3: Eliran's keys (the camera of 1/2 is still read and converted)
+  const eli = (k, where) => {
+    if (!k || typeof k !== "object") { bad.push(`${where} is not an object`); return; }
+    const L = ELI_LIMITS, inR = (v, [a, b]) => v === undefined || (num(v) && v >= a && v <= b);
+    if (k.shot !== undefined && !SHOTS[k.shot]) bad.push(`${where}.shot must be body | close`);
+    if (!inR(k.size, L.size)) bad.push(`${where}.size must be ${L.size[0]}..${L.size[1]}`);
+    if (!inR(k.rot, L.rot)) bad.push(`${where}.rot must be ${L.rot[0]}..${L.rot[1]} degrees`);
+    for (const c of ["x", "y"]) if (!inR(k[c], L.xy)) bad.push(`${where}.${c} must be ${L.xy[0]}..${L.xy[1]}`);
+    if (k.light !== undefined && !LIGHTS[k.light]) bad.push(`${where}.light must be one of ${Object.keys(LIGHTS).join(" | ")}`);
+    if (k.idle !== undefined && !ELI_IDLES[k.idle]) bad.push(`${where}.idle must be one of ${Object.keys(ELI_IDLES).join(" | ")}`);
+    if (k.idleAmt !== undefined && ![0.5, 1, 1.5].includes(k.idleAmt)) bad.push(`${where}.idleAmt must be 0.5 | 1 | 1.5`);
+    if (k.move !== undefined && !(num(k.move) && k.move >= 0)) bad.push(`${where}.move must be ms >= 0`);
+    if (k.ease !== undefined && !["smooth", "linear"].includes(k.ease)) bad.push(`${where}.ease must be smooth | linear`);
+  };
+  if (e.version >= 3 || e.eliran0) eli(e.eliran0, "eliran0");
+  list("eliran").forEach((k, i) => eli(k, `eliran[${i}]`));
+  list("effects").forEach((x, i) => {
+    if (!EFFECTS[x?.type]) { bad.push(`effects[${i}].type must be one of ${Object.keys(EFFECTS).join(" | ")}`); return; }
+    if (x.dur !== undefined && !(num(x.dur) && x.dur > 0)) bad.push(`effects[${i}].dur must be ms > 0`);
+    if (x.type !== "react") return;
+    if (!(typeof x.emoji === "string" && x.emoji) === !(typeof x.img === "string" && x.img)) bad.push(`effects[${i}] (react) needs emoji or img (one of them)`);
+    if (x.dir !== undefined && !REACT_DIRS[x.dir]) bad.push(`effects[${i}].dir must be ${Object.keys(REACT_DIRS).join(" | ")}`);
+    if (x.n !== undefined && !(Number.isInteger(x.n) && x.n >= REACT_N[0] && x.n <= REACT_N[1])) bad.push(`effects[${i}].n must be ${REACT_N[0]}..${REACT_N[1]}`);
+    if (x.size !== undefined && !(num(x.size) && x.size >= 0.3 && x.size <= 3)) bad.push(`effects[${i}].size must be 0.3..3`);
+  });
+  list("texts").forEach((x, i) => {
+    if (x?.align !== undefined && !["right", "center", "left"].includes(x.align)) bad.push(`texts[${i}].align must be right | center | left`);
+  });
   list("cuts").forEach((c, i) => {
     if (!num(c?.from) || !num(c?.to) || c.from < 0 || c.to <= c.from) bad.push(`cuts[${i}] needs 0 <= from < to`);
   });
@@ -376,29 +429,62 @@ const inCubic = (x) => x * x * x;
 const outBack = (x) => { const c = 1.6; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
 const sorted = sortedT; // by .t; kept for the outView copy's lists (seq.js), a fresh sort for any other list
 
-// ---- camera -------------------------------------------------------------------------------------------------
-// A view {x, y, dist, z} for the stage (avatar.js view()). shots = stage.shots (measured on the rest pose).
+// ---- Eliran on the stage (version 3; versions 1/2 had camera keys, checkEdit converts them) ---------------------
+// His place is still shown by moving the stage camera (avatar.js view()): the background and the layers are 2D, so
+// moving the camera = moving him, and an old project converts to the very same picture. Tilt turns the model itself.
+// A view {x, y, dist, z} for the stage, plus py = the height he tilts around (the middle of the shot) and rot (deg).
 const TAN = Math.tan((28 / 2) * Math.PI / 180); // the stage camera's vertical half-angle (fov 28)
+const numOr = (v, d) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+export const LIGHTS = { normal: "רגילה", dramatic: "דרמטית", warm: "חמה", neon: "ניאון" }; // avatar.js LIGHT_SETUPS
+export const ELI_IDLES = { none: "ללא", float: "ריחוף", swing: "נדנוד", pulse: "פעימה" }; // fx.js IDLES
+export const ELI_LIMITS = { size: [0.2, 4], rot: [-45, 45], xy: [-1.5, 1.5] };
+const LIGHT_MIN = 300, IDLE_FADE = 300;
 function viewOf(k, shots) {
-  const s = shots[k.shot] || shots.body, dist = s.dist / Math.max(0.2, k.zoom || 1);
+  const s = shots[k.shot] || shots.body, dist = s.dist / Math.max(0.2, numOr(k.size, 1));
   const h = 2 * dist * TAN, w = h * 9 / 16;
-  return { x: (k.panX || 0) * w, y: s.y + (k.panY || 0) * h, dist, z: s.z };
+  return { x: -numOr(k.x, 0) * w, y: s.y - numOr(k.y, 0) * h, dist, z: s.z, py: s.y, rot: numOr(k.rot, 0) };
 }
 function mix(a, b, f) {
-  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f,
-           dist: Math.exp(Math.log(a.dist) + (Math.log(b.dist) - Math.log(a.dist)) * f) }; // zoom feels even in log
+  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f, py: a.py + (b.py - a.py) * f,
+           rot: a.rot + (b.rot - a.rot) * f,
+           dist: Math.exp(Math.log(a.dist) + (Math.log(b.dist) - Math.log(a.dist)) * f) }; // size feels even in log
 }
 // flip = after an odd number of "angle" joins (joins.js): every key's shot full <-> close.
 const FLIP = { body: "close", close: "body" };
-export function cameraAt(edit, t, shots, flip = false) {
+const lightOf = (k) => (LIGHTS[k?.light] ? k.light : "normal");
+const idleOf = (k) => ({ idle: ELI_IDLES[k?.idle] && k.idle !== "none" ? k.idle : "none", idleAmt: numOr(k?.idleAmt, 1) });
+// Eliran at time t: {view: {x, y, dist, z, py, rot}, light: {a, b, p} (blend preset a -> b), idle: [{idle, idleAmt, w}]}
+// (the motions with their weights; two while one fades into the next).
+export function eliranStateAt(edit, t, shots, flip = false) {
   const f = (k) => (flip ? { ...k, shot: FLIP[k.shot] || "close" } : k);
-  let cur = viewOf(f(edit.cam0), shots);
-  for (const k of sorted(edit.camera)) {
+  const k0 = edit.eliran0 || {};
+  let cur = viewOf(f(k0), shots), light = { a: lightOf(k0), b: lightOf(k0), p: 1 };
+  let idle = [{ ...idleOf(k0), w: 1 }];
+  for (const k of sorted(edit.eliran || [])) {
     if (k.t > t) break;
     const target = viewOf(f(k), shots), p = k.move > 0 ? clamp01((t - k.t) / k.move) : 1;
     cur = mix(cur, target, k.ease === "linear" ? p : inOut(p));
+    const from = light.p >= 1 ? light.b : light.p < 0.5 ? light.a : light.b; // a key that comes mid-fade starts from the nearer one
+    const to = lightOf(k);
+    light = from === to ? { a: to, b: to, p: 1 } : { a: from, b: to, p: smooth(clamp01((t - k.t) / Math.max(LIGHT_MIN, k.move || 0))) };
+    const prev = idle.reduce((x, y) => (y.w >= x.w ? y : x)), next = idleOf(k);
+    if (next.idle === prev.idle && next.idleAmt === prev.idleAmt) continue;
+    const q = smooth(clamp01((t - k.t) / IDLE_FADE));
+    idle = q >= 1 ? [{ ...next, w: 1 }] : [{ ...prev, w: 1 - q }, { ...next, w: q }];
   }
-  return cur;
+  return { view: cur, light, idle };
+}
+// The motion on Eliran at output time t (fx.js idleAt, one continuous clock so a key with the same motion does not
+// restart it): {dx, dy (frame fractions), rot (radians, around the middle), swing (radians, around his feet), scale}.
+export function eliranIdleAt(idle, t) {
+  const st = { dx: 0, dy: 0, rot: 0, swing: 0, scale: 1 };
+  for (const m of idle) {
+    if (m.idle === "none" || !m.w) continue;
+    const s = idleAt({ id: "eliran", idle: m.idle, idleAmt: m.idleAmt }, t);
+    st.dx += 2 * s.dx * m.w; st.dy += 3 * s.dy * m.w; st.scale *= 1 + (s.scale - 1) * m.w;
+    if (m.idle === "swing") st.swing += 0.6 * s.rot * m.w; else st.rot += s.rot * m.w;
+  }
+  return st;
 }
 
 // ---- effects ------------------------------------------------------------------------------------------------
@@ -474,8 +560,16 @@ export function backgroundAt(edit, t) {
 // the exits/entries of "swap".
 export function sceneOut(edit, o, stage) {
   const J = joinsOf(edit), v0 = outView(edit);
-  const v = cameraAt(v0, o, stage.shots, J.flipAt(o)), { fx, zoom } = effectsAt(v0, o, stage.size, stage.shots, J.fx);
-  return { view: { ...v, dist: v.dist / zoom, box: eliranAt(v0, o) }, fx, bg: backgroundAt(v0, o) };
+  const st = eliranStateAt(v0, o, stage.shots, J.flipAt(o)), { fx, zoom } = effectsAt(v0, o, stage.size, stage.shots, J.fx);
+  const v = st.view, mo = eliranIdleAt(st.idle, o);
+  const dist = v.dist / zoom / mo.scale, h = 2 * dist * TAN, w = h * 9 / 16;
+  // tilt (and the float's sway) around the middle of the shot: the model turns around its feet, so move the feet by
+  // d - R d (d = feet -> middle); the swing turns around the feet, so it moves nothing.
+  const a = (v.rot * Math.PI) / 180 + mo.rot, d = v.py;
+  fx.rotZ = a + mo.swing;
+  fx.x += d * Math.sin(a); fx.y += d - d * Math.cos(a);
+  return { view: { x: v.x - mo.dx * w, y: v.y - mo.dy * h, z: v.z, dist, box: eliranAt(v0, o) }, fx, light: st.light,
+           bg: backgroundAt(v0, o) };
 }
 // The same at take time t (where t plays).
 export const sceneAt = (edit, t, stage) => sceneOut(edit, takeToOut(edit, t), stage);
@@ -484,4 +578,5 @@ export const sceneAt = (edit, t, stage) => sceneOut(edit, takeToOut(edit, t), st
 export function applyScene(stage, sc) {
   stage.view(sc.view);
   stage.place(sc.fx);
+  stage.light?.(sc.light);
 }

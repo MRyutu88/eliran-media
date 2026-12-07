@@ -19,6 +19,7 @@ import { desk, initDesk } from "./desk.js";
 import { createPC } from "./pc.js";
 import { loadSounds } from "./sfx.js";
 import { loadTitles, saveTitles } from "./titles.js";
+import { loadReacts, saveReacts } from "./reacts.js";
 import { loadGrads, saveGrads } from "./grads.js";
 import { applyGradients } from "./look.js";
 import { buildGradients } from "./gradui.js";
@@ -107,6 +108,7 @@ async function gcMedia() {
     // version 23: the user's sounds ("שלי" in the sound panel) and the sounds of their title presets stay too
     for (const x of loadSounds()) used.add(x.id.slice(6));
     for (const p of loadTitles().list) for (const x of p.sfx) if (x.snd.startsWith("media:")) used.add(x.snd.slice(6));
+    for (const p of loadReacts().list) if (p.img) used.add(p.img); // version 33: the pictures of saved reactions
     const keys = (await idb("readonly", (s) => s.getAllKeys())) || [];
     const drop = keys.filter((k) => typeof k === "string" && k.startsWith("media:") && !used.has(k.slice(6)));
     if (drop.length) await idb("readwrite", (s) => { for (const k of drop) s.delete(k); });
@@ -853,6 +855,7 @@ const editor = createEditor({
   rerecord: (rec, info) => startRedo(rec, info), // version 21: "🎙 הקלט מחדש" on a take in the editor
   // version 23: the title presets go through the studio repo like the motion presets (studio.js syncTitles)
   titlesChanged: () => studioNow()?.presetsChanged(), refreshTitles: () => studioNow()?.refreshPresets(),
+  reactsChanged: () => studioNow()?.presetsChanged(), // version 33: the saved reactions, the same way (studio.js syncReacts)
   onClose: (saved) => {
     if (redoing) return; // the recording screen takes over (startRedo)
     gcMedia();
@@ -1180,6 +1183,7 @@ const studio = createStudio({ idb, allTakes, putTake, putMedia, getMedia, openEd
   // version 22: the motion presets go through the studio repo (studio.js syncPresets, body.js mergePresets)
   presets: { get: () => presets, set: (p) => { presets = p; savePresets(presets); paintPresets(); } },
   titles: { get: loadTitles, set: (p) => { saveTitles(p); editor.titlesSynced(); } },
+  reacts: { get: loadReacts, set: (p) => { saveReacts(p); editor.reactsSynced(); } }, // version 33
   // session 7: the shared gradients (grads.js, shared/gradients.json); a sync changed them: look.js CATS again, the open sheet repainted
   grads: { get: loadGrads, set: (p) => { saveGrads(p); applyGradients(loadGrads()); editor.gradsSynced?.(); if (setTab === "grads" && !ui.set.hidden && !ui.setList.querySelector(".grad-edit")) buildSettings(); } },
   assets, assetsSynced: () => editor.assetsSynced?.() });

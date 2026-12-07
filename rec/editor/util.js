@@ -10,7 +10,7 @@ export const el = (tag, cls, text) => { const e = document.createElement(tag); i
 // on the ruler, not a strip.
 export const GROUPS = [
   { g: "takes", name: "טייקים", icon: "film", rows: ["takes"] },
-  { g: "eliran", name: "אלירן", icon: "eliran", rows: ["camera"] },
+  { g: "eliran", name: "אלירן", icon: "eliran", rows: ["eliran"] },
   { g: "text", name: "טקסט", icon: "text", rows: ["text", "subs"] },
   { g: "media", name: "מדיה", icon: "media", rows: ["bg", "media"] },
   { g: "fx", name: "אפקטים", icon: "fx", rows: ["effects"] },

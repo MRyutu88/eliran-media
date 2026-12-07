@@ -237,7 +237,7 @@ function build(edit, D) {
 export const holdById = (edit, id) => (edit.holds || []).find((h) => h.id === id) || null;
 
 // ---- the edit on the output clock ---------------------------------------------------------------------------------
-// A copy of the edit whose camera keys, effects, background changes, images and texts are on the OUTPUT clock (the
+// A copy of the edit whose Eliran keys, effects, background changes, images and texts are on the OUTPUT clock (the
 // scene is computed there: edit.js sceneOut, layers.js composite), so a held moment lets them go on, a reordered take
 // takes its things along and the background / the shot / Eliran in or out of frame carry on in output order.
 // Cached until those lists or the sequence change. The subtitles stay on the take clock (layers.js composite opts.subT).
@@ -252,7 +252,7 @@ export function outView(edit, dur) {
   if (!m) { m = new Map(); views.set(edit, m); }
   const keyOf = () => {
     const bg0 = Object.keys(edit).filter((k) => k.startsWith("bg0")).map((k) => [k, edit[k]]); // the start segment's fields (bg0amb, ...)
-    return JSON.stringify([edit.camera, edit.effects, edit.bg, edit.media, edit.texts, edit.cam0, bg0, s.outLen]);
+    return JSON.stringify([edit.eliran, edit.effects, edit.bg, edit.media, edit.texts, edit.eliran0, bg0, s.outLen]);
   };
   const v = memo(edit, m.get(D), s, keyOf, () => buildView(edit, s), (c) => m.set(D, c), "outView");
   if (sameRest(v, edit)) return v;
@@ -263,7 +263,7 @@ export function outView(edit, dur) {
   return fresh;
 }
 // The copy's other top-level fields are the edit's own (the same objects; changes inside them show through).
-const MAPPED = new Set(["camera", "effects", "bg", "media", "texts"]);
+const MAPPED = new Set(["eliran", "effects", "bg", "media", "texts"]);
 function sameRest(v, edit) {
   for (const k in edit) if (!MAPPED.has(k) && v[k] !== edit[k]) return false;
   for (const k in v) if (!MAPPED.has(k) && !(k in edit)) return false;
@@ -275,16 +275,16 @@ function buildView(edit, s) {
     return { ...x, t: a, src: x };
   };
   const v = { ...edit,
-    camera: (edit.camera || []).map((k) => { const y = map(k, k.move); if (k.move) y.move = Math.max(1, s.spanOut(k.t, k.t + k.move)[1] - y.t); return y; }),
+    eliran: (edit.eliran || []).map((k) => { const y = map(k, k.move); if (k.move) y.move = Math.max(1, s.spanOut(k.t, k.t + k.move)[1] - y.t); return y; }),
     effects: (edit.effects || []).map((e) => { const y = map(e, e.dur); y.dur = Math.max(1, s.spanOut(e.t, e.t + e.dur)[1] - y.t); return y; }),
     bg: (edit.bg || []).map((b) => map(b, 0)),
     media: (edit.media || []).map((m) => { const y = map(m, m.dur); y.dur = Math.max(0, s.spanOut(m.t, m.t + m.dur)[1] - y.t); return y; }),
     texts: (edit.texts || []).map((m) => { const y = map(m, m.dur); y.dur = Math.max(0, s.spanOut(m.t, m.t + m.dur)[1] - y.t); return y; }),
   };
-  for (const k of ["camera", "effects", "bg", "media", "texts"]) viewLists.add(v[k]);
+  for (const k of ["eliran", "effects", "bg", "media", "texts"]) viewLists.add(v[k]);
   return v;
 }
-// list sorted by .t (a copy). The lists of an outView copy are sorted once and kept (edit.js cameraAt and co. ask every
+// list sorted by .t (a copy). The lists of an outView copy are sorted once and kept (edit.js eliranStateAt and co. ask every
 // frame); any other list is sorted on each call, as before.
 const sortedLists = new WeakMap();
 export function sortedT(list) {

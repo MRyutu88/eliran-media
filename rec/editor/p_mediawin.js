@@ -194,6 +194,13 @@ export function install(E) {
       return;
     }
     if (!E.S.bmp.get(mid)) { note("⚠ לא הצלחתי לפתוח את התמונה.", true); return; }
+    if (as === "react") { // version 33: the picture of the reaction that asked for it (pickReactImage)
+      const fx = E.S.edit.effects.find((x) => x.id === mw.forReact);
+      mw.forReact = null;
+      if (fx) { const before = E.snap(); fx.img = mid; delete fx.emoji; E.changed(before); }
+      select(fx?.id ?? null);
+      return;
+    }
     if (as === "pop") { if (entry) credit(entry); addImagePop({ id: mid, type: rec.type || "" }, t); }
     else addSegment({ img: mid, fit: "cover" }, entry);
   }
@@ -316,6 +323,11 @@ export function install(E) {
     const mw = st(), s = mw.sel, foot = el("div", "mw-foot");
     const video = s.type === "asset" ? /^video\//.test((mw.assets || []).find((a) => a.id === s.id)?.type || "") : mw.meta.get(s.id)?.kind === "video";
     const b = (id, text, cls, fn) => { const x = el("button", cls, text); x.id = id; x.onclick = fn; foot.append(x); };
+    if (mw.forReact && E.S.edit.effects.some((x) => x.id === mw.forReact)) { // version 33: picking a reaction's picture
+      if (video) foot.append(el("span", "ed-tip", "לריאקשן רק תמונה."));
+      else b("mw-react", "לריאקשן", "st-main", () => use("react"));
+      return foot;
+    }
     b("mw-pop", video ? "כווידאו קופץ" : "כתמונה קופצת", "st-main", () => use("pop"));
     b("mw-bg", "כרקע", "", () => use("bg"));
     if (s.type === "asset") b("mw-edit", "✎", "mw-icon", () => { mw.star = true; sheet(); });
@@ -399,5 +411,13 @@ export function install(E) {
     if (u) await runLink(u);
   }
 
-  Object.assign(E, { mediaWindow, assetsSynced, starMedia, paste, runLink, addFile });
+  // version 33: "מהמאגר" in a reaction's panel: the window on the library (the "ריאקשן" tag when a picture has it); the
+  // footer then puts the picked picture on that reaction
+  function pickReactImage(id) {
+    const mw = st(), live = (mw.assets || []).filter((a) => !a.deleted);
+    Object.assign(mw, { tab: "mine", sel: null, star: false, forReact: id, tag: tagsOf(live).includes("ריאקשן") ? "ריאקשן" : "" });
+    if (!mw.assets) loadAssets();
+    select("library");
+  }
+  Object.assign(E, { mediaWindow, assetsSynced, starMedia, paste, runLink, addFile, pickReactImage });
 }

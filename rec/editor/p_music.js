@@ -86,7 +86,7 @@ export function install(E) {
     }, "danger"]]));
   }
   ui.addMusic.onclick = () => { if (!E.S || E.S.rendering) return; pause(); E.S.tracks = null; select("music"); };
-  ui.addLib.onclick = () => { if (!E.S || E.S.rendering) return; pause(); E.S.library = null; E.S.libQ = ""; select("library"); };
+  ui.addLib.onclick = () => { if (!E.S || E.S.rendering) return; pause(); E.S.library = null; E.S.libQ = ""; if (E.S.mw) E.S.mw.forReact = null; select("library"); };
 
   Object.assign(E, { setMusic, pickAudio, useAudio, musicPanel });
 }
