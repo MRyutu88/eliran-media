@@ -3,6 +3,10 @@
 //   בפרויקט   the pictures and videos of this edit, and what was pasted / uploaded / brought by a link here
 //   המאגר שלי the asset library (assets.js), search by name or tag, tag chips; shared with the PC by the studio repo
 //   קליפים    the studio's clips (p_library.js libraryPanel, as before)
+//   📰 חומרים  (session 10, only on a take of a Newsroom ticket) the ticket's news stories (ticket.js mats: the take's
+//             opMats, else the open ticket's, else tickets/<opId>.json in the studio repo): title, source, summary, the
+//             article, its pictures (a tap brings one in by runLink) and its clips (▶: runLink, so the PC / the app / a
+//             request downloads it)
 // Actions: 📋 הדבק (navigator.clipboard.read: a picture, or a link), 🔗 קישור (links.js bring), ⬆ העלאה (a file).
 // A selected tile shows the footer: "כתמונה קופצת" / "כווידאו קופץ", "כרקע", ⭐ (save to the library: name and tags);
 // a library tile has ✎ (name, tags, delete) instead. A library item enters the edit as "media:a_<id>" (assets.toMedia).
@@ -53,7 +57,18 @@ export function install(E) {
   // the window's state on the open editor
   function st() {
     return (E.S.mw ??= { tab: "project", sel: null, q: "", tag: "", added: [], meta: new Map(), assets: null, note: "", bad: false,
-      link: false, busy: false, star: false, loading: false });
+      link: false, busy: false, star: false, loading: false, news: null, newsLoading: false });
+  }
+  // the ticket's stories (session 10), once per open editor
+  const opId = () => E.S?.rec?.opId || "";
+  function loadNews() {
+    const mw = st(), s0 = E.S;
+    if (mw.news || mw.newsLoading || !opId() || !ctx.ticketMats) return;
+    mw.newsLoading = true;
+    Promise.resolve(ctx.ticketMats(opId(), E.S.rec)).catch(() => []).then((list) => {
+      if (E.S !== s0) return;
+      mw.news = Array.isArray(list) ? list : []; mw.newsLoading = false; paint();
+    });
   }
   const open = () => E.S?.sel === "library";
   const paint = () => { if (E.S && open()) sheet(); };
@@ -225,8 +240,9 @@ export function install(E) {
     // tabs
     const tabs = el("div", "seg mw-tabs");
     tabs.setAttribute("role", "tablist");
+    if (opId()) loadNews();
     for (const [k, text, n] of [["project", "בפרויקט", shown.length], ["mine", "המאגר שלי", mw.assets ? live.length : null],
-      ["clips", "קליפים", E.S.library?.clips?.length ?? null]]) {
+      ["clips", "קליפים", E.S.library?.clips?.length ?? null], ...(opId() ? [["news", "📰 חומרים", mw.news ? mw.news.length : null]] : [])]) {
       const b = el("button", "", n == null ? text : `${text} · ${n}`);
       b.dataset.tab = k;
       b.setAttribute("role", "tab");
@@ -258,6 +274,7 @@ export function install(E) {
     if (mw.note) { const p = el("p", mw.bad ? "ed-warn" : "ed-tip", mw.note); p.id = "mw-note"; body.append(p); }
 
     if (mw.tab === "clips") { libraryPanel(body); return; }
+    if (mw.tab === "news") { newsPanel(body); return; }
     if (mw.tab === "project") {
       const grid = el("div", "mw-grid");
       if (!shown.length) body.append(el("p", "ed-tip", "עוד אין תמונות או סרטונים בפרויקט. 📋 הדבק, 🔗 קישור או ⬆ העלאה, או מ\"המאגר שלי\"."));
@@ -284,6 +301,49 @@ export function install(E) {
       fill();
     }
     if (mw.sel) body.append(mw.star ? starForm() : footer());
+  }
+  // "📰 חומרים": a card per story of the ticket
+  const SITE = { youtube: "YouTube", vimeo: "Vimeo", file: "וידאו" };
+  function newsPanel(body) {
+    const mw = st();
+    if (!mw.news) { body.append(el("p", "ed-tip", "טוען את החומרים של הטיקט…")); return; }
+    if (!mw.news.length) {
+      body.append(el("p", "ed-tip", "אין ידיעות בטיקט הזה. בחדר החדשות: \"🔗 קשר לסרטון\" על ידיעה, ואז \"🎙 הקלט\" שוב מהטיקט (או אחרי ריצת הבוקר)."));
+      return;
+    }
+    const list = el("div", "mw-news");
+    mw.news.forEach((m, i) => {
+      const card = el("article", "mw-story");
+      card.dataset.i = String(i);
+      const h = el("b", "", m.t || m.l); h.dir = "auto";
+      card.append(h);
+      if (m.src) card.append(el("small", "", m.src));
+      if (m.s) { const p = el("p", "", m.s); p.dir = "auto"; card.append(p); }
+      if (m.img.length || m.vid.length) {
+        const row = el("div", "mw-srow");
+        for (const u of m.img) {
+          const b = el("button", "mw-spic");
+          b.title = "להכניס את התמונה לפרויקט";
+          b.setAttribute("aria-label", `תמונה מ"${m.t || "הידיעה"}": להכניס לפרויקט`);
+          const img = el("img"); img.src = u; img.alt = ""; img.loading = "lazy"; img.referrerPolicy = "no-referrer";
+          img.onerror = () => { img.remove(); b.textContent = "🖼"; };
+          b.append(img);
+          b.disabled = mw.busy;
+          b.onclick = () => runLink(u);
+          row.append(b);
+        }
+        for (const v of m.vid) {
+          const b = el("button", "mw-svid", `▶ ${SITE[v.site] || "קליפ"}`);
+          b.title = v.url; b.disabled = mw.busy;
+          b.onclick = () => runLink(v.url);
+          row.append(b);
+        }
+        card.append(row);
+      }
+      if (m.l) { const a = el("a", "mw-sl", "לכתבה ↗"); a.href = m.l; a.target = "_blank"; a.rel = "noopener"; card.append(a); }
+      list.append(card);
+    });
+    body.append(el("p", "ed-tip", "הקשה על תמונה מכניסה אותה ל\"בפרויקט\"; ▶ מוריד את הקליפ (מחשב או אפליקציה)."), list);
   }
   function tile(key, name, sub, img, video) {
     const mw = st(), b = el("button", "mw-tile");

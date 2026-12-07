@@ -221,6 +221,7 @@ export function createStudio(ctx) {
         const requests = [], media = {}, projects = [], received = new Set(), transcripts = new Map();
         const edits = new Map(), clouds = new Set(), wants = new Set(), mine = new Set(Object.values(state.sent).map((s) => s.req));
         let config = {}, music = [], presets = null, titles = null, reacts = null, grads = null, assets = null;
+        const tickets = {}; // session 10: tickets/<opId>.json (the morning run copies the Newsroom's tickets): id -> sha, read on demand
         for (const [p, e] of Object.entries(tree)) {
           let m;
           if (/^requests\/[\w.-]+\.json$/.test(p)) requests.push(await readJson(e.sha));
@@ -237,11 +238,12 @@ export function createStudio(ctx) {
           else if (p === "reactions.json") reacts = e.sha;
           else if (p === GRADS_PATH) grads = e.sha;
           else if (p === "assets/index.json") assets = e.sha;
+          else if ((m = /^tickets\/([\w.-]+)\.json$/.exec(p))) tickets[m[1]] = e.sha;
           else if (p === "music/library.json") music = ((await readJson(e.sha))?.tracks || []).filter((x) => x?.id && x?.file);
         }
         requests.sort((a, b) => (b.at || 0) - (a.at || 0));
         projects.sort((a, b) => (b.updated || 0) - (a.updated || 0));
-        remote = { head: head.commit, tree, requests, media, projects, received, transcripts, edits, clouds, wants, config, music, presets, titles, reacts, grads, assets, at: Date.now() };
+        remote = { head: head.commit, tree, requests, media, projects, received, transcripts, edits, clouds, wants, config, music, presets, titles, reacts, grads, assets, tickets, at: Date.now() };
       } else remote.at = Date.now();
       lastErr = "";
       await syncPresets();
@@ -339,6 +341,13 @@ export function createStudio(ctx) {
     if (!remote.tree) await sync({ quiet: true });
     if (!remote.tree) return null;
     return api.read(remote.tree, `assets/${e.file}`, e.type);
+  }
+  // session 10: a Newsroom ticket as the morning run copied it ({id, title, type, status, materials: [mat]}), or null
+  async function ticket(id) {
+    if (!api || !/^[\w.-]{1,80}$/.test(id || "")) return null;
+    if (!remote.tree) await sync({ quiet: true });
+    const sha = remote.tickets?.[id];
+    return sha ? readJson(sha).catch(() => null) : null;
   }
   let presetTimer = null;
   function presetsChanged() {
@@ -476,7 +485,7 @@ export function createStudio(ctx) {
       changes[`media/${c.lib}/info.json`] = await api.putBlob(new Blob([JSON.stringify(pushed[c.lib], null, 1)], { type: "application/json" }));
     }
     const meta = { format: "eliran-studio-inbox", version: 1, id: req, kind: "take", by: "phone", at: Date.now(),
-      take: { id: t.id, name: t.name, ms: t.ms, at: t.at, videoType: t.videoType, dets: t.dets, audioStartMs }, opId: t.opId || null, ...(t.op ? { op: t.op } : {}),
+      take: { id: t.id, name: t.name, ms: t.ms, at: t.at, videoType: t.videoType, dets: t.dets, audioStartMs }, opId: t.opId || null, ...(t.op ? { op: { ...t.op, ...(t.opMats?.length ? { materials: t.opMats } : {}) } } : {}),
       notes, links, markers: t.edit?.markers || [], edit: withEdit && t.edit ? t.edit : null, ...(want ? { want } : {}),
       ...(libs.length ? { clips: libs } : {}),
       files: items.map((x) => ({ name: x.name, bytes: x.blob.size, type: x.type, ...(x.orig ? { orig: x.orig } : {}) })) };
@@ -1122,7 +1131,7 @@ export function createStudio(ctx) {
 
   // the first check a few seconds after the page opens (not during the camera start)
   if (api) setTimeout(async () => { await loadClips().catch(() => {}); sync({ quiet: true }); }, 4000);
-  window.__studio = { sync, open, close, received, editState, get remote() { return remote; }, get state() { return state; }, get clips() { return clips; }, get busy() { return busy; }, cfg: () => cfg };
+  window.__studio = { sync, open, close, received, editState, ticket, get remote() { return remote; }, get state() { return state; }, get clips() { return clips; }, get busy() { return busy; }, cfg: () => cfg };
   return { addClips, open, close, sync, get, openFor, buildSettings, sent: (id) => state.sent[id] || null, loadClips, received, libraryList, libraryClip, musicList, musicTrack,
-    presetsChanged, refreshPresets, connected: () => !!api, askTranscript, requestDownload: (url, note) => requestDownload(url, null, null, note), requestImage, assetFile };
+    presetsChanged, refreshPresets, connected: () => !!api, askTranscript, requestDownload: (url, note) => requestDownload(url, null, null, note), requestImage, assetFile, ticket };
 }

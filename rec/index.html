@@ -20,7 +20,7 @@
      minutes; mixed old/new files crashed the page on "טוען…" (25.11). So every local module is loaded as file.js?v=N:
      the script below writes the import map (the CDN packages + each file in MODS -> ?v=N) and app.js?v=N is started at
      the end of the body. A new .js file of the page must be added to MODS (tests/rec/version.mjs checks it). -->
-<meta name="rec-version" content="33">
+<meta name="rec-version" content="34">
 <script>
   (function () {
     var V = document.querySelector('meta[name="rec-version"]').content;
@@ -368,6 +368,17 @@
   .mw-foot > .mw-icon { flex: 0 0 52px; }
   .mw-star { flex-direction: column; align-items: stretch; }
   .mw-star .chips { justify-content: flex-start; }
+  /* session 10: "📰 חומרים", the ticket's news stories */
+  .mw-news { display: flex; flex-direction: column; gap: 10px; }
+  .mw-story { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; }
+  .mw-story b { font-size: 15px; line-height: 1.35; }
+  .mw-story small { font-size: 12px; color: var(--dim); }
+  .mw-story p { margin: 2px 0 0; font-size: 13px; line-height: 1.45; color: var(--dim); }
+  .mw-srow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .mw-spic { width: 76px; height: 76px; padding: 0; border-radius: 10px; overflow: hidden; border: 2px solid var(--line); background: var(--ink); font-size: 24px; }
+  .mw-spic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .mw-svid { height: 40px; padding: 0 14px; border-radius: 20px; font-size: 14px; align-self: center; }
+  .mw-sl { align-self: flex-start; margin-top: 4px; font-size: 13px; color: var(--cream); }
   #ed-head { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; background: var(--raspberry); pointer-events: none; z-index: 3; }
   /* the item panel: one shape for every kind (group icon, kind, time; הזז לסמן · מחק · סיום). Phone: a sheet in the
      group bar's place under the strips (the preview shrinks), so the playhead can still be moved while it is open

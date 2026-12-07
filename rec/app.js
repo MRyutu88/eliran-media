@@ -850,6 +850,7 @@ const editor = createEditor({
   tracks: { list: () => studio.musicList(), get: (id) => studio.musicTrack(id) },
   pc,
   assets, // session 6: the media window (editor/p_mediawin.js)
+  ticketMats: (id, take) => ticket.mats(id, take), // session 10: the ticket's news stories ("📰 חומרים" in the media window)
   studio: { connected: () => !!studioNow()?.connected(), askTranscript: (t) => studioNow().askTranscript(t), requestImage: (url) => studioNow().requestImage(url),
             requestDownload: (url) => studioNow().requestDownload(url) },
   rerecord: (rec, info) => startRedo(rec, info), // version 21: "🎙 הקלט מחדש" on a take in the editor
