@@ -9,6 +9,39 @@ export const W = 1080, FPS = 30, MAX_LEN = 30, DEF_LEN = 15, MAX_MIN = 10, MAX_M
 export const MOVES = ["bob", "sway", "speed"];
 export const time = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
 
+// Doodles that float or breathe (user, 09.12): geo.dd (capture.js captureKit) = {dd: [{l, s, b, back, cx, cy, w, r, fl, br,
+// i}], paper, shade}, places in vw (1vw = W / 100 px); the still ones are in the kit's pictures. The same motion as templates/doodles.js
+// doodleMotion: change both. back: drawn behind Eliran, else over everything
+export function doodleMotion(d, t) {
+  if (t == null || !(d.fl || d.br)) return { dy: 0, rot: 0, sc: 1, sw: 0 };
+  const ph = d.i * .37, s = x => Math.sin(2 * Math.PI * x), k = d.br ? (1 - Math.cos(2 * Math.PI * (t / 2.4 + ph))) / 2 : 0;
+  return { dy: d.fl ? s(t / 3.2 + ph) * .8 : 0, rot: d.fl ? s(t / 4.6 + ph) * 3 : 0, sc: 1 + k * .04, sw: k * 16 };
+}
+const doodPaths = new WeakMap();
+// Each one drawn alone first, then onto the frame with its shadow (the template's drop-shadow on the whole layer)
+export function drawDoodles(g, kit, t, back) {
+  for (const d of kit?.dd || []) {
+    if (d.back !== back) continue;
+    let o = doodPaths.get(d);
+    if (!o) {
+      const S = Math.ceil(d.w * W / 100 * 1.3), c = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(S, S) : Object.assign(document.createElement("canvas"), { width: S, height: S });
+      o = { S, c, x: c.getContext("2d"), l: new Path2D(d.l), s: d.s ? new Path2D(d.s) : null };
+      doodPaths.set(d, o);
+    }
+    const m = doodleMotion(d, t), { S, x } = o, [bx, by, bw, bh] = d.b, u = W / 100;
+    x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, S, S);
+    x.translate(S / 2, S / 2); x.scale(m.sc * d.w * u / 800, m.sc * d.w * u / 800); x.translate(-(2 * bx + bw), -(2 * by + bh));
+    x.lineJoin = "round"; x.lineWidth = m.sw;
+    if (o.s) { x.fillStyle = x.strokeStyle = kit.paper; x.fill(o.s); if (m.sw) x.stroke(o.s); }
+    x.fillStyle = x.strokeStyle = "#FFFDF6"; x.fill(o.l, "evenodd"); if (m.sw) x.stroke(o.l);
+    g.save();
+    g.shadowColor = kit.shade + "99"; g.shadowBlur = .7 * u; g.shadowOffsetY = .2 * u;
+    g.translate(d.cx * u, (d.cy + m.dy) * u); g.rotate((d.r + m.rot) * Math.PI / 180);
+    g.drawImage(o.c, -S / 2, -S / 2);
+    g.restore();
+  }
+}
+
 // H: the video's height. geo {size, clip, el, o}: the design's places. st: the page's live cut {file, start, len, zoom, x,
 // y, crop, sound, bob, sway, speed}; x, y: which part of the clip shows; crop: black bars (left, top, right, bottom, as
 // parts of the clip); bob, sway, speed: Eliran's motion (1 = the usual). clip: the <video> element.
@@ -34,6 +67,7 @@ export function clipCore({ H, geo, st, clip, reader: { VideoSource, drawVideo, a
       const f = fit(cw, ch);
       paint(g, x + (w - f.w) * st.x - st.crop[0] * cw * f.s, y + (h - f.h) * st.y - st.crop[1] * ch * f.s, cw * f.s, ch * f.s); g.restore(); }
     g.drawImage(kit.frame, 0, 0);
+    drawDoodles(g, geo.dd, t, true);
     // Eliran's idle: the same motion as the templates' (templates/brand.js idle; 1vw = 10.8px), as strong and as fast as the
     // sliders say. brand.js is a plain script that cannot import this: change both.
     const k = p => Math.sin(2 * Math.PI * t * st.speed / p), [ex, ey] = geo.el, [ox, oy] = geo.o;
@@ -43,6 +77,7 @@ export function clipCore({ H, geo, st, clip, reader: { VideoSource, drawVideo, a
     g.drawImage(kit.eliran, ex, ey);
     g.restore();
     if (kit.front) g.drawImage(kit.front, 0, 0);
+    drawDoodles(g, geo.dd, t, false);
   }
 
   const seeked = s => new Promise((ok, bad) => {

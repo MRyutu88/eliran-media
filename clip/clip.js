@@ -4,7 +4,7 @@
 // (transparent where the clip shows), under it what stands in front of Eliran, and under that Eliran alone. Each frame = the
 // clip, the frame, Eliran, and what is in front of him.
 import { VideoSource, drawVideo, audioOf } from "../rec/video.js";  // the recording page's exact-frame reader
-import { clipCore, W, MAX_LEN, DEF_LEN, MAX_MIN, MAX_MB, MOVES, time } from "../rec/clipcore.js?v=1";  // the drawing and the encoding
+import { clipCore, W, MAX_LEN, DEF_LEN, MAX_MIN, MAX_MB, MOVES, time } from "../rec/clipcore.js?v=2";  // the drawing and the encoding
 
 const $ = id => document.getElementById(id), q = new URLSearchParams(location.hash.slice(1));
 const name = (q.get("n") || "eliran").replace(/[^\w.-]+/g, "_").slice(0, 60) + ".mp4", caption = q.get("c") || "";
