@@ -149,7 +149,8 @@ export function clipCore({ H, geo, st, clip, reader: { VideoSource, drawVideo, a
     const error = e => { fail = e; }, enc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error });
     enc.configure(cfg);
     const c = document.createElement("canvas"); c.width = W; c.height = H;
-    const g = c.getContext("2d", { alpha: false }), src = await openFrames(st.file);
+    // No file: a still slide after the video (the Newsroom, 09.12), where only Eliran and the doodles move
+    const g = c.getContext("2d", { alpha: false }), src = st.file ? await openFrames(st.file) : { w: 0, h: 0, at: async () => null, close() {} };
     g.imageSmoothingQuality = "high";
     try {
       for (let f = 0; f < frames; f++) {
