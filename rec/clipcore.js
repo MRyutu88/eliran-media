@@ -46,7 +46,9 @@ export function drawDoodles(g, kit, t, back) {
 // y, crop, sound, bob, sway, speed}; x, y: which part of the clip shows; crop: black bars (left, top, right, bottom, as
 // parts of the clip); bob, sway, speed: Eliran's motion (1 = the usual). clip: the <video> element.
 // reader {VideoSource, drawVideo, audioOf}: from video.js.
-export function clipCore({ H, geo, st, clip, reader: { VideoSource, drawVideo, audioOf } }) {
+export function clipCore({ H, geo: g0, st, clip, reader: { VideoSource, drawVideo, audioOf } }) {
+  // The Newsroom keeps the moving doodles as JSON text (the database did not save them as they are, 09.12)
+  const geo = typeof g0.dd === "string" ? { ...g0, dd: JSON.parse(g0.dd) } : g0;
   // The design's parts, each a picture of its own (drawn out of one picture, a part's edge would show a line of the next one)
   async function parts(b) {
     const all = await createImageBitmap(b), [, , ew, eh] = geo.el, two = !!geo.size;  // a design from before 05.12 has nothing in front of Eliran
