@@ -73,7 +73,7 @@ export function clipCore({ H, geo, st, clip, reader: { VideoSource, drawVideo, a
     const k = p => Math.sin(2 * Math.PI * t * st.speed / p), [ex, ey] = geo.el, [ox, oy] = geo.o;
     g.save();
     const grow = 1 + k(4) * .0088 * st.bob;
-    g.translate(ox, oy + k(5) * 4.752 * st.bob); g.rotate(k(7) * .66 * st.sway * Math.PI / 180); g.scale(grow, grow); g.translate(-ox, -oy);
+    g.translate(ox, oy + k(5) * 5.227 * st.bob); g.rotate(k(7) * .66 * st.sway * Math.PI / 180); g.scale(grow, grow); g.translate(-ox, -oy);
     g.drawImage(kit.eliran, ex, ey);
     g.restore();
     if (kit.front) g.drawImage(kit.front, 0, 0);
