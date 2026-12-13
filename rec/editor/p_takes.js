@@ -153,6 +153,7 @@ export function install(E) {
     body.append(buttons("", [
       ["▶ נגן את הטייק", () => { seekOut(sec.o0, true); play(); }],
       ["🎙 הקלט מחדש", () => redo(sec)],
+      ["➕ הקלט המשך", () => more(sec)],
     ]));
     if (vis.length > 1) body.append(buttons("מקום בסרטון", [
       pos > 0 && ["→ להקדים", () => stepTake(sec, -1)],
@@ -220,6 +221,19 @@ export function install(E) {
     await close();
     ctx.rerecord(rec, info);
   }
+  // "➕ הקלט המשך" (version 36): the page records more (app.js, the same screen as "🎙 הקלט מחדש") and appends it to
+  // this performance file; its takes play right after this one (edit.js moreEdit). The ghost = Eliran at its end.
+  async function more(sec) {
+    if (!ctx.rerecord) return;
+    pause();
+    seekOut(Math.max(sec.o0, sec.o1 - 1), true); tick(); stage.renderer.render(stage.scene, stage.camera);
+    const ghost = document.createElement("canvas"); ghost.width = 720; ghost.height = 1280;
+    ghost.getContext("2d").drawImage(stage.renderer.domElement, 0, 0, 720, 1280);
+    const info = { more: true, from: sec.from, to: Math.min(sec.to, E.S.dur), n: sec.n, ghost };
+    const rec = E.S.rec;
+    await close();
+    ctx.rerecord(rec, info);
+  }
 
-  Object.assign(E, { secOf, plays, firstKept, lastKept, holdAt, r100, keepRange, cutRange, trimStart, trimEnd, setHold, sizeRef, resize, reorder, stepTake, takePanel, swapVersion, holdPanel, waitFor, holdHere, redo });
+  Object.assign(E, { secOf, plays, firstKept, lastKept, holdAt, r100, keepRange, cutRange, trimStart, trimEnd, setHold, sizeRef, resize, reorder, stepTake, takePanel, swapVersion, holdPanel, waitFor, holdHere, redo, more });
 }

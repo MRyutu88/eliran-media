@@ -203,6 +203,23 @@ export function redoEdit(e, info, at, bHeader) {
   moveItems(e, info.from, info.to, at, D);
   return e;
 }
+// Version 36, "➕ הקלט המשך": a new recording appended at take time `at` (take.js appendTake, as "🎙 הקלט מחדש"), but
+// nothing is replaced: its takes play right after the take that starts at `after` (the last take = the recording
+// goes on). Nothing placed on the old takes moves.
+export function moreEdit(e, after, at, bHeader) {
+  const D = at + bHeader.durationMs;
+  const order = seqOf(e).sections.map((x) => x.from);
+  e.takeMs = Math.round(D);
+  e.joins ??= []; e.drops ??= [];
+  const segs = bHeader.segments || [{ from: 0, to: bHeader.durationMs }];
+  for (const g of segs) e.joins.push({ id: newId(), t: Math.round(at + g.from) });
+  for (const d of bHeader.drops || []) e.drops.push({ id: newId(), from: Math.round(at + d.from), to: Math.round(at + d.to), on: true });
+  const news = segs.map((g) => Math.round(at + g.from));
+  const i = order.findIndex((x) => Math.abs(x - after) <= 1);
+  if (i < 0) order.push(...news); else order.splice(i + 1, 0, ...news);
+  if (order.every((x, j) => j === 0 || x > order[j - 1])) delete e.order; else e.order = order;
+  return e;
+}
 // Version 3: the camera of version 1/2 -> Eliran's keys (the same picture: the camera only ever moved him, the background
 // and the layers are 2D). Leaves an edit that already has eliran0 alone. scripts/studio_edit.py from_camera() = the same.
 function fromCamera(e) {

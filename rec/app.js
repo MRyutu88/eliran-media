@@ -8,7 +8,7 @@ import { createTracker } from "./tracking.js";
 import { FaceRig } from "./mapping.js";
 import { startRecording, pickType, frameDrawn } from "./recorder.js";
 import { TakeWriter, readTake, createReplay, appendTake, EXT } from "./take.js";
-import { checkEdit, newEdit, seedEdit, redoEdit } from "./edit.js";
+import { checkEdit, newEdit, seedEdit, redoEdit, moreEdit } from "./edit.js";
 import { createEditor } from "./editor.js";
 import { mediaIds } from "./layers.js";
 import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, buryPreset, checkSettings, sameSettings, PRESET_FILE } from "./body.js";
@@ -372,7 +372,7 @@ function lockUi(on) {
 // "ghost" over it: the last kept frame at 35%, to line the head and body up with it (a smaller jump to blend).
 const snaps = { start: newSnap(), end: newSnap() };
 let snapWant = null, countdown = null, ghostOn = true, ghostSrc = null;
-let redoing = null; // version 21: {rec, info} while a take of the editor is recorded again (startRedo)
+let redoing = null; // version 21: {rec, info} while a take of the editor is recorded again (startRedo); info.more (v36) = "➕ הקלט המשך"
 function newSnap() { const c = document.createElement("canvas"); c.width = 720; c.height = 1280; return c; }
 // The WebGL canvas can only be copied right after a render: the loop calls takeSnap() then.
 function takeSnap() {
@@ -536,11 +536,14 @@ ui.record.onclick = async () => {
 // editor opens on it. "✕ ביטול" goes back to the editor with nothing changed.
 function startRedo(rec, info) {
   redoing = { rec, info };
-  ui.redoText.textContent = `🎙 מקליטים מחדש את טייק ${info.n} (${fmt(info.to - info.from)}). הרוח = איפה שהוא התחיל.`;
+  ui.redoText.textContent = info.more
+    ? `➕ ממשיכים את ${rec.name || "ההקלטה"}: הטייק החדש ייכנס אחרי טייק ${info.n}. הרוח = איפה שהוא נגמר.`
+    : `🎙 מקליטים מחדש את טייק ${info.n} (${fmt(info.to - info.from)}). הרוח = איפה שהוא התחיל.`;
   ui.redoBar.hidden = false;
   ghostOn = true;
   showGhost(info.ghost);
-  say("כשמוכנים: ● התחל הקלטה. הטייק החדש ייכנס במקום הישן (הישן נשמר, אפשר לחזור אליו).");
+  say(info.more ? "כשמוכנים: ● התחל הקלטה. אפשר להשהות ולהמשיך כרגיל, ובסוף ■ סיים."
+    : "כשמוכנים: ● התחל הקלטה. הטייק החדש ייכנס במקום הישן (הישן נשמר, אפשר לחזור אליו).");
   setTimeout(() => say(""), 6000);
 }
 ui.redoCancel.onclick = async () => {
@@ -560,13 +563,14 @@ async function finishRedo({ rec, info }, perf) {
   try { edit = orig.edit ? checkEdit(structuredClone(orig.edit)) : null; } catch { edit = null; }
   if (!edit) { edit = newEdit(A); seedEdit(edit, A.header); }
   edit.takeMs ??= Math.round(A.header.durationMs);
-  redoEdit(edit, info, at, B.header);
+  if (info.more) moreEdit(edit, info.from, at, B.header); // version 36: after that take, nothing replaced
+  else redoEdit(edit, info, at, B.header);
   edit.updated = Date.now();
   const segs = header.segments.length - header.drops.length;
   Object.assign(orig, { perf: blob, ms: header.durationMs, dets: header.det.count, edit, audio: orig.audio || !!B.audio,
-                        segs, drops: header.drops.length, redone: (orig.redone || 0) + 1 });
+                        segs, drops: header.drops.length, ...(info.more ? { more: (orig.more || 0) + 1 } : { redone: (orig.redone || 0) + 1 }) });
   await putTake(orig);
-  say("✓ הטייק החדש במקום הישן. הישן נשמר: בעורך, בפאנל של הטייק, \"⇄ החזר את הגרסה הקודמת\".");
+  say(info.more ? "✓ ההמשך נוסף להקלטה." : "✓ הטייק החדש במקום הישן. הישן נשמר: בעורך, בפאנל של הטייק, \"⇄ החזר את הגרסה הקודמת\".");
   setTimeout(() => say(""), 6000);
   return { take: orig, at };
 }
@@ -853,7 +857,7 @@ const editor = createEditor({
   ticketMats: (id, take) => ticket.mats(id, take), // session 10: the ticket's news stories ("📰 חומרים" in the media window)
   studio: { connected: () => !!studioNow()?.connected(), askTranscript: (t) => studioNow().askTranscript(t), requestImage: (url) => studioNow().requestImage(url),
             requestDownload: (url) => studioNow().requestDownload(url) },
-  rerecord: (rec, info) => startRedo(rec, info), // version 21: "🎙 הקלט מחדש" on a take in the editor
+  rerecord: (rec, info) => startRedo(rec, info), // version 21: "🎙 הקלט מחדש" on a take in the editor (v36: info.more = "➕ הקלט המשך")
   // version 23: the title presets go through the studio repo like the motion presets (studio.js syncTitles)
   titlesChanged: () => studioNow()?.presetsChanged(), refreshTitles: () => studioNow()?.refreshPresets(),
   reactsChanged: () => studioNow()?.presetsChanged(), // version 33: the saved reactions, the same way (studio.js syncReacts)
