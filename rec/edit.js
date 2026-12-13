@@ -115,14 +115,15 @@
 //     media / texts: anim "stamp" | "drop" | "spin" too, texts also "words" (word by word) | "scramble" (letters
 //              settle out of random ones); out = the exit's own animation (absent = like the entry; a fade after
 //              type / words / scramble); idle = the motion while on screen, "float" | "swing" | "pulse", texts also
-//              "wave" | "jitter" (letter by letter), idleAmt 0.5 | 1 | 1.5; pin / pout = a particle burst when it enters /
+//              "wave" | "jitter" (letter by letter) | "drift" (version 35: the whole text left to right), idleAmt 0.5 | 1 | 1.5; pin / pout = a particle burst when it enters /
 //              leaves, "sparkle" | "confetti" | "puff" | "stars".
 //     bg changes and the start (bg0amb, bg0ambAmt): amb = the live background "bokeh" | "sparkle" | "grain" | "paper" |
 //              "dots" | "checks", ambAmt 0.5 | 1 | 1.5.
 //     Since page version 23 (optional field; title presets and sound effects, sfx.js, titles.js):
 //     sfx:     [{id, t, snd, vol}]  a sound from take time t (on the output clock like the scene; not heard inside a cut
 //              part): snd = a built-in sound (sfx.js SOUNDS: "whoosh", "boom", "pop", "ding", "sparkle", "riser",
-//              "alarm", "scratch", "glitch", "drumroll", "bleeps", "slide", "sad", "typing") or "media:<id>" = a sound
+//              "alarm", "scratch", "glitch", "drumroll", "bleeps", "slide", "sad", "typing"; version 35: "slop",
+//              "fart", "censor") or "media:<id>" = a sound
 //              file of the user's; vol 0..1.5 (default 0.8). Mixed over the voice, the clips and the music.
 // A new optional field = same version; a changed meaning = a new version (readers refuse newer versions).
 import { BG } from "./avatar.js";

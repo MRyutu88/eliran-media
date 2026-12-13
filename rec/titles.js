@@ -33,6 +33,12 @@ export const BUILTIN = [
   { name: "דעה", icon: "💬", text: T({ text: "הדעה שלי", dur: 3000, style: "mark", font: "secular", color: "#FFD23F", size: 0.075, y: 0.14,
       anim: "type", idle: "float", idleAmt: 0.5 }),
     fx: [], sfx: [{ snd: "typing", at: 0, vol: 0.6 }] },
+  // version 35 (the user, 13.12): a huge SLOP sliding left to right, slime green, over speed lines, with a deep echoing "SLOP"
+  { name: "SLOP", icon: "🤢", text: T({ text: "SLOP", dur: 3000, style: "title", font: "rubik", color: "#8FD63F", size: 0.3, y: 0.42, rot: -3,
+      anim: "slide", dir: "left", out: "fade", idle: "drift", idleAmt: 1.5, pin: "puff", pout: "puff" }),
+    fx: [{ type: "impact", at: 0, dur: 200, strength: 1 }, { type: "shake", at: 0, dur: 700, strength: 0.8 },
+         { type: "speed", at: 0, dur: 3000, strength: 0.6 }, { type: "glitch", at: 2500, dur: 450, strength: 0.6 }],
+    sfx: [{ snd: "slop", at: 0, vol: 1 }] },
 ];
 const BUILTIN_NAMES = new Set(BUILTIN.map((p) => p.name));
 export const isBuiltin = (name) => BUILTIN_NAMES.has(name);

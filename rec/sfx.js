@@ -1,11 +1,12 @@
 // Sound effects (version 23, docs/phone_recording.md, "Title presets and sound effects"): short sounds placed on the
 // timeline (edit.sfx = [{id, t, snd, vol}], take clock like every item). snd = a built-in sound (SOUNDS, made here in
-// code: no files, no rights to clear) or "media:<id>" = a file of the user's (IndexedDB, kind "audio", the same store
+// code: no files, no rights to clear; "slop" (version 35) is a short recorded word, sfx_voice.js, with the echo made here) or "media:<id>" = a file of the user's (IndexedDB, kind "audio", the same store
 // as the music). The user's sounds are also kept in a list in localStorage (loadSounds), so they show in the picker of
 // every video on this device and the media cleanup keeps them (app.js gcMedia).
 // The editor's playback and the render use the same addSfx(), so they sound the same.
 import { seqOf } from "./seq.js";
 import { softLimit } from "./music.js";
+import { SLOP_PCM, SLOP_RATE } from "./sfx_voice.js";
 
 export const SFX_VOL = 0.8;
 
@@ -34,6 +35,16 @@ function tone(d, sr, from, len, f, shape, gain) {
 }
 const sq = (ph) => Math.tanh(3 * Math.sin(ph)); // a soft square
 const saw = (ph) => { let s = 0; for (let k = 1; k <= 8; k++) s += Math.sin(k * ph) / k; return s * 0.6; };
+
+// the dry "SLOP" (sfx_voice.js) as samples -1..1 at its own rate (decoded once)
+let slopDry = null;
+function slopVoice() {
+  if (slopDry) return slopDry;
+  const bin = atob(SLOP_PCM), n = bin.length >> 1;
+  slopDry = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); slopDry[i] = (v >= 32768 ? v - 65536 : v) / 32768; }
+  return slopDry;
+}
 
 const MAKERS = {
   whoosh: { name: "ווש", ms: 650, make(d, sr) {
@@ -138,6 +149,32 @@ const MAKERS = {
     }
     bandpass(nz, sr, () => 3200, 1.4);
     d.set(nz);
+  } },
+  // version 35
+  slop: { name: "סלופ", ms: 2600, make(d, sr) { // the word, deep, then a dark echo: 300 ms apart, each repeat darker
+    const v = slopVoice(), step = SLOP_RATE / sr, n = Math.min(d.length, Math.floor((v.length - 1) / step));
+    for (let i = 0; i < n; i++) { const p = i * step, j = Math.floor(p), f = p - j; d[i] = v[j] * (1 - f) + v[j + 1] * f; }
+    const D = Math.round(0.3 * sr), a = 1 - Math.exp(-TAU * 1800 / sr);
+    let lp = 0;
+    for (let i = D; i < d.length; i++) { lp += (d[i - D] - lp) * a; d[i] += 0.52 * lp; }
+  } },
+  fart: { name: "פלוץ", ms: 1150, make(d, sr) { // a buzzing low pulse that wobbles in pitch and loudness, ending in sputters
+    const R = rng(41), n = d.length, T = n / sr;
+    let wob = 0, ph = 0, gate = 1, gateLeft = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      if (i % 64 === 0) wob += (R() - wob) * 0.18;
+      const f = (118 - 34 * t / T) * (1 + 0.16 * wob + 0.05 * Math.sin(TAU * 6 * t));
+      ph += f / sr; ph -= Math.floor(ph);
+      if (t > T * 0.62 && --gateLeft <= 0) { gate = R() > -0.1 ? 1 : 0.08; gateLeft = Math.round((0.025 + 0.05 * (R() + 1) / 2) * sr); }
+      const pulse = ph < 0.22 ? Math.sin(Math.PI * ph / 0.22) : -0.12; // a narrow pulse: the "lip" buzz
+      d[i] = (pulse + 0.25 * R()) * gate * env(t, 0.015, T, 0.06) * (0.75 + 0.25 * Math.sin(TAU * 9 * t + 2 * wob));
+    }
+    bandpass(d, sr, (i) => 520 - 220 * i / n, 0.6);
+    for (let i = 0; i < n; i++) d[i] = Math.tanh(2.2 * d[i]);
+  } },
+  censor: { name: "צנזורה", ms: 1000, make(d, sr) { // the TV "bleep": a steady 1 kHz tone
+    tone(d, sr, 0, d.length, () => 1000, Math.sin, (t) => env(t, 0.004, d.length / sr, 0.01));
   } },
 };
 export const SOUNDS = Object.fromEntries(Object.entries(MAKERS).map(([k, v]) => [k, { name: v.name, ms: v.ms }]));

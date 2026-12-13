@@ -255,7 +255,7 @@ function stateAt(m, t) {
     st.dx += (hash(n, 1, s) - 0.5) * 0.02 * k; st.dy += (hash(n, 2, s) - 0.5) * 0.012 * k;
   }
   if (m.idle && m.idle !== "none") { // version 22: the motion while on screen, coming in softly
-    const i = idleAt(m, a), k = smooth(clamp01(a / 400));
+    const i = idleAt(m, a), k = m.idle === "drift" ? 1 : smooth(clamp01(a / 400)); // drift starts in place (version 35)
     st.dx += i.dx * k; st.dy += i.dy * k; st.rot += i.rot * k; st.scale *= 1 + (i.scale - 1) * k; st.pivot = i.pivot;
   }
   return st;

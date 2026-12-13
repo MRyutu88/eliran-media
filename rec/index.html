@@ -20,12 +20,12 @@
      minutes; mixed old/new files crashed the page on "טוען…" (25.11). So every local module is loaded as file.js?v=N:
      the script below writes the import map (the CDN packages + each file in MODS -> ?v=N) and app.js?v=N is started at
      the end of the body. A new .js file of the page must be added to MODS (tests/rec/version.mjs checks it). -->
-<meta name="rec-version" content="34">
+<meta name="rec-version" content="35">
 <script>
   (function () {
     var V = document.querySelector('meta[name="rec-version"]').content;
     var MODS = ["app", "assets", "avatar", "body", "clipcore", "cuts", "desk", "edit", "editor", "fx", "gradui", "grads", "joins", "layers", "links", "look",
-      "mapping", "music", "pc", "recorder", "render", "seq", "sfx", "studio", "reacts", "subs", "take", "text", "ticket", "titles",
+      "mapping", "music", "pc", "recorder", "render", "seq", "sfx", "sfx_voice", "studio", "reacts", "subs", "take", "text", "ticket", "titles",
       "tracking", "ui_icons", "video", "voice",
       "editor/cmd", "editor/core", "editor/groups", "editor/helpers", "editor/p_cuts", "editor/p_library", "editor/p_markers", "editor/p_media", "editor/p_mediawin",
       "editor/p_music", "editor/p_react", "editor/p_scene", "editor/p_sfx", "editor/p_subs", "editor/p_takes", "editor/p_text", "editor/p_titles", "editor/p_words",

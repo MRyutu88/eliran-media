@@ -151,7 +151,7 @@ export function applyImpact(g, s) {
 
 // ---- images and texts while on screen ------------------------------------------------------------------------------
 export const IDLES = { none: "ללא", float: "ריחוף", swing: "נדנוד", pulse: "פעימה" };
-export const TEXT_IDLES = { ...IDLES, wave: "גל אותיות", jitter: "רעד אותיות" };
+export const TEXT_IDLES = { ...IDLES, wave: "גל אותיות", jitter: "רעד אותיות", drift: "סחיפה" }; // drift: version 35
 export const AMTS = [[0.5, "עדין"], [1, "רגיל"], [1.5, "חזק"]];
 // The whole item's motion at a ms after it appeared: {dx, dy (frame fractions), rot (radians), scale, pivot (0 = the
 // center, -0.5 = turns around its top edge)}. Per-letter motions (wave, jitter) are in letterAt.
@@ -167,6 +167,8 @@ export function idleAt(m, a) {
     st.pivot = -0.5;
   } else if (m.idle === "pulse") {
     st.scale = 1 + 0.035 * k * Math.sin(sec * 0.8 * TAU + (seed % 100) / 16);
+  } else if (m.idle === "drift") { // version 35: the whole text moves left to right over its time, steadily (no soft start)
+    st.dx = 0.15 * k * (2 * Math.min(1, a / Math.max(1, m.dur || 1)) - 1);
   }
   return st;
 }
