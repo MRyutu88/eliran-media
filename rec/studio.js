@@ -45,7 +45,6 @@
 // read/write on eliran-studio only) is kept in this browser's localStorage and goes only to api.github.com.
 import { readTake, EXT } from "./take.js";
 import { libClips } from "./edit.js";
-import { mediaIds } from "./layers.js";
 import { desk } from "./desk.js";
 import { mergePresets, sharedPresets, samePresets, checkPresets } from "./body.js";
 import { mergeTitles, sharedTitles, sameTitles, checkTitles } from "./titles.js";
@@ -77,18 +76,11 @@ function saveCfg(c) {
   for (const k of ["repo", "api", "part"]) { const raw = JSON.parse(localStorage.getItem(CFG_KEY) || "{}")[k]; if (raw) out[k] = raw; }
   localStorage.setItem(CFG_KEY, JSON.stringify(out));
 }
-// localStorage "eliran-studio-state" = {requests: {id: {at, url}}, sent: {takeId: {req, at}}, seen: [paths], opened: {projectId: at},
-//   dev (version 38: this browser's id, written into what it sends), got: {req: at} (takes taken from the other device), hide: [req]}
+// localStorage "eliran-studio-state" = {requests: {id: {at, url}}, sent: {takeId: {req, at}}, seen: [paths], opened: {projectId: at}}
 function loadState() {
-  let s = {};
-  try { s = JSON.parse(localStorage.getItem(STATE_KEY) || "{}") || {}; } catch {}
-  const out = { requests: s.requests || {}, sent: s.sent || {}, seen: s.seen || [], opened: s.opened || {}, dev: s.dev || "", got: s.got || {}, hide: s.hide || [] };
-  if (!out.dev) { out.dev = newId("d"); try { localStorage.setItem(STATE_KEY, JSON.stringify(out)); } catch {} }
-  return out;
+  try { const s = JSON.parse(localStorage.getItem(STATE_KEY) || "{}"); return { requests: s.requests || {}, sent: s.sent || {}, seen: s.seen || [], opened: s.opened || {} }; }
+  catch { return { requests: {}, sent: {}, seen: [], opened: {} }; }
 }
-// version 38: the time in an inbox id (i + base-36 ms + 4 random)
-const idTime = (id) => parseInt(String(id).slice(1, -4), 36) || 0;
-const INCOMING_DAYS = 30, INCOMING_MAX = 8;
 
 // ---- the GitHub API ---------------------------------------------------------------------------------------------
 class ApiError extends Error { constructor(status, text) { super(`${status} ${text.slice(0, 200)}`); this.status = status; } }
@@ -195,12 +187,10 @@ export function createStudio(ctx) {
     sync: document.getElementById("st-sync"), close: document.getElementById("st-close"), btn: document.getElementById("studio-btn") };
   let cfg = loadCfg(), api = cfg.token ? makeApi(cfg) : null, state = loadState();
   const emptyRemote = () => ({ head: null, tree: null, requests: [], media: {}, projects: [], received: new Set(), transcripts: new Map(),
-    edits: new Map(), clouds: new Set(), wants: new Set(), config: {}, music: [], presets: null, titles: null, reacts: null, grads: null, assets: null,
-    incoming: [], taken: new Set(), at: 0 });
+    edits: new Map(), clouds: new Set(), wants: new Set(), config: {}, music: [], presets: null, titles: null, reacts: null, grads: null, assets: null, at: 0 });
   let remote = emptyRemote();
   let clips = new Map(); // lib -> local clip record (without the blob)
   let sending = null, busy = false, inflight = null, timer = null, lastErr = "", progress = null, viewing = null, viewUrl = null;
-  let here = new Map(); // version 38: takes in this browser, id -> {edit (its updated), perf (bytes)}, for the incoming list
   let wanted = ""; // a link to bring (#get from the Newsroom), shown on top until done
   let arrived = null; // {ok, libs}: what came in by a share / the gallery, shown on top until "✓ הבנתי"
   const jsonCache = new Map(); // blob sha -> parsed JSON (immutable)
@@ -231,7 +221,6 @@ export function createStudio(ctx) {
         const requests = [], media = {}, projects = [], received = new Set(), transcripts = new Map();
         const edits = new Map(), clouds = new Set(), wants = new Set(), mine = new Set(Object.values(state.sent).map((s) => s.req));
         let config = {}, music = [], presets = null, titles = null, reacts = null, grads = null, assets = null;
-        const inbox = [], taken = new Set(); // version 38: inbox/<req>/request.json, read below for the newest ones
         const tickets = {}; // session 10: tickets/<opId>.json (the morning run copies the Newsroom's tickets): id -> sha, read on demand
         for (const [p, e] of Object.entries(tree)) {
           let m;
@@ -239,8 +228,6 @@ export function createStudio(ctx) {
           else if ((m = /^media\/([\w.-]+)\/info\.json$/.exec(p))) media[m[1]] = await readJson(e.sha);
           else if (/^projects\/[\w.-]+\/project\.json$/.test(p)) projects.push(await readJson(e.sha));
           else if ((m = /^inbox\/([\w.-]+)\/received\.json$/.exec(p))) received.add(m[1]);
-          else if ((m = /^inbox\/([\w.-]+)\/request\.json$/.exec(p))) inbox.push([m[1], e.sha]);
-          else if ((m = /^inbox\/([\w.-]+)\/taken\.json$/.exec(p))) taken.add(m[1]);
           else if ((m = /^inbox\/([\w.-]+)\/transcript\.json$/.exec(p))) transcripts.set(m[1], e.sha);
           else if ((m = /^inbox\/([\w.-]+)\/edit\.json$/.exec(p)) && mine.has(m[1])) edits.set(m[1], await readJson(e.sha));
           else if ((m = /^inbox\/([\w.-]+)\/cloud\.json$/.exec(p))) clouds.add(m[1]);
@@ -256,8 +243,7 @@ export function createStudio(ctx) {
         }
         requests.sort((a, b) => (b.at || 0) - (a.at || 0));
         projects.sort((a, b) => (b.updated || 0) - (a.updated || 0));
-        const incoming = await readIncoming(inbox, tree);
-        remote = { head: head.commit, tree, requests, media, projects, received, transcripts, edits, clouds, wants, config, music, presets, titles, reacts, grads, assets, tickets, incoming, taken, at: Date.now() };
+        remote = { head: head.commit, tree, requests, media, projects, received, transcripts, edits, clouds, wants, config, music, presets, titles, reacts, grads, assets, tickets, at: Date.now() };
       } else remote.at = Date.now();
       lastErr = "";
       await syncPresets();
@@ -266,7 +252,6 @@ export function createStudio(ctx) {
       await syncGrads();
       await syncAssets();
       await loadClips();
-      await loadHere();
       // the transcripts of this phone's sent takes go onto the takes (once; a newer one replaces it)
       for (const [takeId, s] of Object.entries(state.sent)) {
         const sha = remote.transcripts.get(s.req);
@@ -286,112 +271,6 @@ export function createStudio(ctx) {
       paint(); schedule();
     }
   }
-  // ---- version 38: takes from the other device (the PC <-> the phone) -------------------------------------------
-  // Every take in inbox/ that another browser sent (dev, or for an item from before 38 the side that sent it) is listed
-  // in "📥 הקלטות מהמכשיר השני": the newest INCOMING_MAX of the last INCOMING_DAYS days, request.json read once per sha.
-  const myKind = () => (desk() ? "pc" : "phone");
-  function fromHere(req, meta) {
-    if (meta?.dev) return meta.dev === state.dev;
-    return Object.values(state.sent).some((s) => s.req === req) || (meta?.by || "phone") === myKind();
-  }
-  async function readIncoming(inbox, tree) {
-    const since = Date.now() - INCOMING_DAYS * 864e5, hidden = new Set(state.hide), out = [];
-    const list = inbox.filter(([req]) => idTime(req) >= since && !hidden.has(req)).sort((a, b) => idTime(b[0]) - idTime(a[0]));
-    for (const [req, sha] of list) {
-      if (out.length >= INCOMING_MAX) break;
-      const meta = await readJson(sha).catch(() => null);
-      if (meta?.kind !== "take" || !meta.take?.id || fromHere(req, meta)) continue;
-      out.push({ req, meta, perf: sizeOf(tree, `inbox/${req}/take.${EXT}`) });
-    }
-    return out;
-  }
-  // bytes of a file in the tree, whole or in parts
-  const sizeOf = (tree, path) => (tree[path] ? tree[path].size : api.parts(tree, path).reduce((a, x) => a + (tree[x]?.size || 0), 0));
-  async function loadHere() {
-    const next = new Map();
-    for (const t of await ctx.allTakes()) if (t.kind !== "render") next.set(t.id, { edit: t.edit?.updated || 0, hasEdit: !!t.edit, perf: t.perf?.size || 0 });
-    here = next;
-  }
-  // what a take from the other device is here: new | older (theirs is newer: perf or edit) | newer (ours is newer) | same
-  function incomingState(x) {
-    const h = here.get(x.meta.take.id);
-    if (!h) return "new";
-    const theirs = x.meta.edit?.updated || 0;
-    if ((x.perf && h.perf !== x.perf) || (x.meta.edit && !h.hasEdit) || theirs > h.edit) return "older";
-    return h.hasEdit && h.edit > theirs ? "newer" : "same";
-  }
-  const whoSent = (meta) => (meta.by === "pc" ? "מהמחשב" : meta.by === "phone" ? "מהטלפון" : "");
-
-  // the clips of an edit that the studio keeps (lib): into "studio:clip:<lib>" (from the PC first), then each media id
-  // that shows one into "media:<id>". -> the libs that could not be found
-  async function bringClips(edit) {
-    const missing = [];
-    for (const lib of new Set(libClips(edit).map((c) => c.lib).filter(Boolean))) if (!clips.has(lib)) {
-      if (await fetchFromPc(lib).catch(() => false)) continue;
-      if (!remote.media[lib]) { missing.push(lib); continue; }
-      await fetchClip(lib);
-    }
-    const pairs = [[edit.bg0vid, edit.bg0lib], ...(edit.bg || []).map((b) => [b.vid, b.lib]), ...(edit.media || []).map((m) => [m.vid || m.img, m.lib])];
-    for (const [id, lib] of pairs) {
-      if (!id || !lib || (await ctx.getMedia(id))) continue;
-      const c = await getClip(lib);
-      if (!c) continue;
-      await ctx.putMedia({ id, blob: c.blob, name: `${safeName(c.title)}.mp4`, type: c.type || "video/mp4", kind: "video", w: c.w, h: c.h, ms: c.ms, at: Date.now() });
-    }
-    return missing;
-  }
-
-  // "⬇ פתח כאן": the take (its performance file, with the voice inside), the media of its edit, the edit, the transcript
-  async function receiveTake(x) {
-    const { req, meta } = x, tree = remote.tree || (await api.tree());
-    let t = (await ctx.allTakes()).find((y) => y.id === meta.take.id);
-    const theirs = meta.edit?.updated || 0;
-    if (t?.edit && meta.edit && (t.edit.updated || 0) > theirs
-      && !confirm(`העריכה של "${t.name}" כאן חדשה יותר מזו ש${whoSent(meta) ? "הגיעה " + whoSent(meta) : "הגיעה"}. להחליף אותה בכל זאת?`)) return;
-    const needPerf = !t || (x.perf && t.perf?.size !== x.perf);
-    const want = [];
-    for (const m of meta.localMedia || []) if (!(await ctx.getMedia(m.id))) want.push(m);
-    const total = (needPerf ? x.perf : 0) + want.reduce((a, m) => a + (m.bytes || 0), 0);
-    let done = 0;
-    const onBytes = (n) => { done += n; progress = { ...progress, done }; paintProgress(); };
-    progress = { text: `⬇ מוריד את "${meta.take.name}"…`, done: 0, total }; paint();
-    if (needPerf) {
-      const perf = await api.read(tree, `inbox/${req}/take.${EXT}`, "application/octet-stream", onBytes);
-      if (!perf) throw new Error("קובץ הביצוע חסר בסטודיו");
-      if (!t) t = await ctx.importTake(perf, { id: meta.take.id, name: meta.take.name });
-      else { // recorded on (➕ הקלט המשך) over there: the longer performance replaces ours
-        const d = await readTake(perf);
-        Object.assign(t, { perf, ms: Math.round(d.header.durationMs), dets: d.header.det.count, audio: !!d.audio });
-      }
-    }
-    for (const m of want) {
-      const blob = await api.read(tree, `inbox/${req}/${m.file}`, m.type, onBytes);
-      if (!blob) continue;
-      const { file, bytes, ...rec } = m;
-      await ctx.putMedia({ ...rec, blob });
-    }
-    progress = { text: "⬇ מביא את הקליפים של העריכה…", done: 0, total: 0 }; paint();
-    const missing = meta.edit ? await bringClips(meta.edit) : [];
-    if (meta.edit) t.edit = JSON.parse(JSON.stringify(meta.edit));
-    const tx = meta.transcript?.words ? meta.transcript : remote.transcripts.get(req) ? await readJson(remote.transcripts.get(req)).catch(() => null) : null;
-    if (Array.isArray(tx?.words) && (!t.transcript || (tx.at || 0) > (t.transcript.at || 0)))
-      t.transcript = { words: tx.words, lang: tx.lang || "", model: tx.model || "", at: tx.at || Date.now() };
-    if (meta.opId && !t.opId) {
-      const { materials, ...op } = meta.op || {};
-      Object.assign(t, { opId: meta.opId, ...(meta.op ? { op } : {}), ...(materials?.length ? { opMats: materials } : {}), ...(meta.opLinks?.length ? { opLinks: meta.opLinks } : {}) });
-    }
-    await ctx.putTake(t);
-    state.got[req] = Date.now(); saveState();
-    progress = null;
-    // the sender sees "✓ נפתח ב…" (inbox/<req>/taken.json); a failure here changes nothing on this side
-    if (!remote.taken?.has(req)) putJson(`inbox/${req}/taken.json`, { format: "eliran-studio-taken", version: 1, id: req, by: myKind(), dev: state.dev, at: Date.now() },
-      `${myKind()}: took ${req}`).then(() => remote.taken?.add(req)).catch((e) => console.warn("taken", e));
-    await loadHere();
-    if (missing.length) alert(`חסרים בסטודיו ${missing.length} קליפים של העריכה (${missing.join(", ")}). ההקלטה נפתחת בלעדיהם.`);
-    close();
-    ctx.openEditor(t);
-  }
-
   // the motion presets: merge the repo's with this browser's; push when the merge has something the repo lacks
   async function syncPresets() {
     if (!ctx.presets) return;
@@ -579,11 +458,7 @@ export function createStudio(ctx) {
   }
 
   // -- sending a take
-  // move (version 38, "💻 העבר למחשב" / "📲 העבר לטלפון"): the edit always goes, with every clip of it this browser has,
-  // the media of the edit that the studio does not keep (gallery videos, pictures, sounds: inbox/<req>/media/<id>,
-  // listed in localMedia, not in files, so the PC's sync does not copy them), the transcript and the ticket's links.
-  async function sendTake(t, { notes, links, withEdit, files, want = null, clips: libs = [], move = false }) {
-    if (move) { withEdit = true; libs = [...new Set([...libs, ...(t.edit ? libClips(t.edit).map((c) => c.lib) : []).filter((l) => l && clips.has(l))])]; }
+  async function sendTake(t, { notes, links, withEdit, files, want = null, clips: libs = [] }) {
     const req = newId("i"), items = [{ name: `take.${EXT}`, blob: t.perf, type: "application/octet-stream" }];
     let audioStartMs = null; // where the voice starts on the take clock (the PC shifts the transcript by it)
     try {
@@ -597,19 +472,7 @@ export function createStudio(ctx) {
     files.forEach((f, i) => items.push({ name: `files/${i}-${safeName(f.name)}`, blob: f, type: f.type || "application/octet-stream", orig: f.name }));
     const up = []; // the phone's clips that are not in the studio yet
     for (const lib of libs) if (!remote.media[lib]) { const c = await getClip(lib); if (c?.blob) up.push(c); }
-    const local = []; // move: the edit's own media
-    if (move && t.edit) {
-      const kept = new Set([...Object.keys(remote.media), ...up.map((c) => c.lib)]), byLib = new Set();
-      const e = t.edit;
-      for (const [id, lib] of [[e.bg0vid, e.bg0lib], ...(e.bg || []).map((b) => [b.vid, b.lib]), ...(e.media || []).map((m) => [m.vid || m.img, m.lib])])
-        if (id && lib && kept.has(lib)) byLib.add(id);
-      for (const id of mediaIds(e)) {
-        if (byLib.has(id)) continue;
-        const m = await ctx.getMedia(id);
-        if (m?.blob) local.push(m);
-      }
-    }
-    const total = [...items, ...up, ...local].reduce((a, x) => a + x.blob.size, 0);
+    const total = [...items, ...up].reduce((a, x) => a + x.blob.size, 0);
     let done = 0;
     const onBytes = (n) => { done += n; progress = { ...progress, done }; paintProgress(); };
     progress = { text: up.length ? "📤 שולח את ההקלטה והקליפים…" : "📤 שולח…", done: 0, total }; paint();
@@ -621,25 +484,15 @@ export function createStudio(ctx) {
       pushed[c.lib] = clipInfo(c, name);
       changes[`media/${c.lib}/info.json`] = await api.putBlob(new Blob([JSON.stringify(pushed[c.lib], null, 1)], { type: "application/json" }));
     }
-    const localMedia = [];
-    for (const m of local) {
-      const file = `media/${safeName(m.id)}`;
-      Object.assign(changes, await api.write(`inbox/${req}/${file}`, m.blob, onBytes));
-      const rec = {};
-      for (const [k, v] of Object.entries(m)) if (k !== "blob" && (v == null || ["string", "number", "boolean"].includes(typeof v))) rec[k] = v;
-      localMedia.push({ ...rec, file, bytes: m.blob.size, type: m.type || m.blob.type || "" });
-    }
-    const meta = { format: "eliran-studio-inbox", version: 1, id: req, kind: "take", by: myKind(), dev: state.dev, at: Date.now(),
-      ...(move ? { move: true, ...(localMedia.length ? { localMedia } : {}), ...(t.transcript?.words?.length ? { transcript: t.transcript } : {}),
-        ...(t.opLinks?.length ? { opLinks: t.opLinks } : {}) } : {}),
+    const meta = { format: "eliran-studio-inbox", version: 1, id: req, kind: "take", by: "phone", at: Date.now(),
       take: { id: t.id, name: t.name, ms: t.ms, at: t.at, videoType: t.videoType, dets: t.dets, audioStartMs }, opId: t.opId || null, ...(t.op ? { op: { ...t.op, ...(t.opMats?.length ? { materials: t.opMats } : {}) } } : {}),
       notes, links, markers: t.edit?.markers || [], edit: withEdit && t.edit ? t.edit : null, ...(want ? { want } : {}),
       ...(libs.length ? { clips: libs } : {}),
       files: items.map((x) => ({ name: x.name, bytes: x.blob.size, type: x.type, ...(x.orig ? { orig: x.orig } : {}) })) };
     changes[`inbox/${req}/request.json`] = await api.putBlob(new Blob([JSON.stringify(meta, null, 1)], { type: "application/json" }));
-    await api.commit(changes, `${myKind()}: ${move ? "move" : "take"} "${t.name}"` + (up.length ? ` + ${up.length} clip(s)` : ""));
+    await api.commit(changes, `phone: take "${t.name}"` + (up.length ? ` + ${up.length} clip(s)` : ""));
     Object.assign(remote.media, pushed);
-    state.sent[t.id] = { req, at: Date.now(), name: t.name, ...(want ? { want, asked: Date.now() } : {}), ...(move ? { move: true } : {}) };
+    state.sent[t.id] = { req, at: Date.now(), name: t.name, ...(want ? { want, asked: Date.now() } : {}) };
     saveState();
     progress = null;
     return req;
@@ -735,7 +588,13 @@ export function createStudio(ctx) {
       await fetchClip(lib);
     }
     const edit = JSON.parse(JSON.stringify(p.edit || {}));
-    await bringClips(edit);
+    const pairs = [[edit.bg0vid, edit.bg0lib], ...(edit.bg || []).map((b) => [b.vid, b.lib]), ...(edit.media || []).map((m) => [m.vid || m.img, m.lib])];
+    for (const [id, lib] of pairs) {
+      if (!id || !lib || (await ctx.getMedia(id))) continue;
+      const c = await getClip(lib);
+      if (!c) continue;
+      await ctx.putMedia({ id, blob: c.blob, name: `${safeName(c.title)}.mp4`, type: c.type || "video/mp4", kind: "video", w: c.w, h: c.h, ms: c.ms, at: Date.now() });
+    }
     if (t.edit && !confirm(`להחליף את העריכה של "${t.name}" בפרויקט "${p.title || p.id}" מהסטודיו? העריכה הנוכחית תוחלף.`)) return;
     edit.updated = Date.now();
     t.edit = edit;
@@ -800,7 +659,6 @@ export function createStudio(ctx) {
     if (wanted) paintWanted();
     if (arrived) paintArrived();
     if (api && sending) paintSend();
-    if (api) paintIncoming();
     paintPc();
     paintPhone(); // the main way to get a clip (version 12): the "אלירן" app on this phone, no PC
     paintClips();
@@ -1024,25 +882,22 @@ export function createStudio(ctx) {
       links.addEventListener("input", () => f.clips === null && marks()); // a pasted link chooses its clip
       notes.addEventListener("input", () => f.clips === null && marks());
     }
-    const other = desk() ? "בטלפון" : "במחשב";
-    const go = (want, move = false) => async () => {
+    const go = (want) => async () => {
       const list = f.links.split(/\s+/).map((x) => x.trim()).filter((x) => /^https?:\/\//.test(x));
-      await sendTake(t, { notes: f.notes.trim(), links: list, withEdit: f.withEdit, files: f.files, want, clips: chosen(), move });
+      await sendTake(t, { notes: f.notes.trim(), links: list, withEdit: f.withEdit, files: f.files, want, clips: chosen() });
       sending = null; sendForm = null;
-      ctx.say?.(want ? "✓ נשלח. כשהמחשב דלוק הוא מכין הכל ו-Claude עורך; הפרויקט יחזור לכאן."
-        : `✓ הועבר. ${other}: 🎬 סטודיו ← "📥 הקלטות מהמכשיר השני" ← ⬇ פתח כאן.`);
+      ctx.say?.(want ? "✓ נשלח. כשהמחשב דלוק הוא מכין הכל ו-Claude עורך; הפרויקט יחזור לכאן." : "✓ נשלח לסטודיו. המחשב יאסוף את זה כשהוא דלוק.");
       setTimeout(() => ctx.say?.(""), 4500);
       remote.head = null;
       sync({ quiet: true });
     };
     // version 14: "✨ ערוך לי" is the main way: the PC transcribes, cuts the silences, gets the links, and Claude edits
-    const edit = button("✨ ערוך לי", null, "st-main"), send = button(desk() ? "📲 העבר לטלפון" : "💻 העבר למחשב", null);
+    const edit = button("✨ ערוך לי", null, "st-main"), send = button("📤 רק לשלוח", null);
     edit.onclick = run(edit, go("edit"));
-    send.onclick = run(send, go(null, true));
+    send.onclick = run(send, go(null));
     const actions = mk("div", "chips");
     actions.append(edit, send, button("ביטול", () => { sending = null; sendForm = null; paint(); }));
     c.append(notes, links, row, crow, files, fileNote, actions,
-      mk("p", "st-hint", `${desk() ? "📲 העבר לטלפון" : "💻 העבר למחשב"}: ההקלטה עם העריכה, הקליפים והתמונות שלה, כדי להמשיך לעבוד עליה ${other}. ההקלטה נשארת גם כאן.`),
       mk("p", "st-hint", "✨ ערוך לי: המחשב מתמלל, חותך שתיקות ומוריד את הקישורים שבסמנים, ו-Claude עורך: חיתוך טעויות, קליפים בסמנים, כותרת, כתוביות. קליפים ש-Claude מצא בעצמו ממתינים לאישור שלך. הדעה תמיד שלך."));
   }
 
@@ -1149,40 +1004,6 @@ export function createStudio(ctx) {
     c.append(ul);
   }
 
-  // version 38: "📥 הקלטות מהמכשיר השני"
-  function paintIncoming() {
-    const list = remote.incoming || [];
-    if (!list.length) return;
-    const c = card("📥 הקלטות מהמכשיר השני", "הקלטות ששלחת " + (desk() ? "מהטלפון" : "מהמחשב") + " (📤 בהקלטה). פותחים כאן וממשיכים לעבוד; העריכה עוברת איתן.");
-    const ul = mk("ul", "st-list");
-    for (const x of list) {
-      const { meta } = x, st = incomingState(x), li = mk("li"), head = mk("div", "st-row"), row = mk("div", "chips");
-      const name = mk("b", "", meta.take.name || x.req);
-      if (!state.got[x.req] && st !== "same") name.append(mk("span", "badge", "חדש"));
-      head.append(name);
-      if (st === "same") head.append(mk("span", "badge done", "✓ כבר כאן"));
-      else if (st === "newer") head.append(mk("span", "badge done", "✓ כאן, והעריכה כאן חדשה יותר"));
-      else if (st === "older") head.append(mk("span", "badge st-new", "יש כאן גרסה ישנה יותר"));
-      li.append(head, mk("span", "st-meta", iso([whoSent(meta), when(meta.at || idTime(x.req)), fmt(meta.take.ms || 0), x.perf ? mb(x.perf) : "",
-        meta.edit ? "עם עריכה" : "", meta.want === "edit" ? "נשלחה לעריכה של Claude" : ""])));
-      if (meta.notes) li.append(mk("p", "st-sum", meta.notes));
-      if (st === "new" || st === "older") {
-        const b = button(st === "new" ? "⬇ פתח כאן" : "⬇ קבל את הגרסה הזו", null, "st-main");
-        b.onclick = run(b, () => receiveTake(x));
-        row.append(b);
-      } else {
-        const b = button("✂ פתח בעורך", null);
-        b.onclick = run(b, async () => { const t = (await ctx.allTakes()).find((y) => y.id === meta.take.id); if (t) { close(); ctx.openEditor(t); } });
-        row.append(b);
-        if (st === "newer") { const r = button("⬇ קבל בכל זאת", null); r.onclick = run(r, () => receiveTake(x)); row.append(r); }
-      }
-      row.append(button("✕ הסתר", () => { state.hide = [...state.hide, x.req].slice(-300); saveState(); remote.incoming = remote.incoming.filter((y) => y.req !== x.req); paint(); }));
-      li.append(row);
-      ul.append(li);
-    }
-    c.append(ul);
-  }
-
   function paintSent() {
     const sent = Object.entries(state.sent).sort((a, b) => b[1].at - a[1].at).slice(0, 10);
     if (!sent.length) return;
@@ -1191,13 +1012,6 @@ export function createStudio(ctx) {
     for (const [, s] of sent) {
       const li = mk("li"), head = mk("div", "st-row");
       const got = remote.received.has(s.req);
-      if (s.move) { // version 38: moved to the other device, not sent to the PC's studio
-        const there = desk() ? "בטלפון" : "במחשב", took = remote.taken?.has(s.req);
-        head.append(mk("b", "", s.name || s.req), mk("span", "badge " + (took ? "done" : "st-new"), took ? `✓ נפתח ${there}` : `⏳ מחכה ${there}`));
-        li.append(head, mk("span", "st-meta", when(s.at)));
-        ul.append(li);
-        continue;
-      }
       head.append(mk("b", "", s.name || s.req), mk("span", "badge " + (got ? "done" : "st-new"), got ? "✓ הגיע למחשב" : "⏳ עוד לא נאסף"));
       if (s.tx) head.append(mk("span", "badge done", "📝 תמלול בעורך"));
       li.append(head, mk("span", "st-meta", when(s.at)));
@@ -1251,13 +1065,11 @@ export function createStudio(ctx) {
   function newCount() {
     const seen = new Set(state.seen);
     let n = remote.projects.filter((p) => !state.opened[p.id] && !seen.has("p:" + p.id + ":" + p.updated)).length;
-    n += (remote.incoming || []).filter((x) => !state.got[x.req] && !seen.has("in:" + x.req) && !here.has(x.meta.take.id)).length;
     for (const lib of clips.keys()) if (!seen.has("c:" + lib)) n++;
     return n;
   }
   function markSeen() {
-    state.seen = [...remote.projects.map((p) => "p:" + p.id + ":" + p.updated), ...[...clips.keys()].map((l) => "c:" + l),
-      ...(remote.incoming || []).map((x) => "in:" + x.req)].slice(-200);
+    state.seen = [...remote.projects.map((p) => "p:" + p.id + ":" + p.updated), ...[...clips.keys()].map((l) => "c:" + l)].slice(-200);
     saveState();
   }
 
@@ -1268,7 +1080,6 @@ export function createStudio(ctx) {
     markSeen();
     sync({ quiet: true });
     if (ctx.pc?.on) readPc().then(paint);
-    loadHere().then(paint).catch(() => {});
   }
   function close() {
     ui.panel.hidden = true;
@@ -1320,7 +1131,7 @@ export function createStudio(ctx) {
 
   // the first check a few seconds after the page opens (not during the camera start)
   if (api) setTimeout(async () => { await loadClips().catch(() => {}); sync({ quiet: true }); }, 4000);
-  window.__studio = { sync, open, close, received, editState, ticket, get incoming() { return remote.incoming; }, get remote() { return remote; }, get state() { return state; }, get clips() { return clips; }, get busy() { return busy; }, cfg: () => cfg };
+  window.__studio = { sync, open, close, received, editState, ticket, get remote() { return remote; }, get state() { return state; }, get clips() { return clips; }, get busy() { return busy; }, cfg: () => cfg };
   return { addClips, open, close, sync, get, openFor, buildSettings, sent: (id) => state.sent[id] || null, loadClips, received, libraryList, libraryClip, musicList, musicTrack,
     presetsChanged, refreshPresets, connected: () => !!api, askTranscript, requestDownload: (url, note) => requestDownload(url, null, null, note), requestImage, assetFile, ticket };
 }

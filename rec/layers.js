@@ -2,7 +2,8 @@
 // or an image), images behind Eliran, Eliran (the WebGL canvas, rendered on a transparent clear), images in front.
 // One function (composite) draws a frame into a 2D canvas, so the editor preview and the render show the same thing.
 // The images are the user's own, picked from the phone and kept in IndexedDB only (key "media:<id>"); the edit holds
-// only their ids. bitmaps = Map id -> ImageBitmap (decoded once, downscaled to MAX_SIDE) or null (missing / unreadable).
+// only their ids. bitmaps = Map id -> ImageBitmap (decoded once, downscaled to MAX_SIDE), an Anim (an animated GIF /
+// WebP, v38) or null (missing / unreadable).
 // Since version 8 a background segment can be a video (video.js): videos = Map id -> VideoSource, whose `cur` frame
 // the caller has set to the right time first (videoNeeds: the editor asks without waiting, the render waits).
 // Layouts per segment: "full" (the video on the whole frame, Eliran over it), "split" (video in the top half, Eliran in
@@ -59,8 +60,70 @@ export function mediaIds(edit) {
   return ids;
 }
 
+// An animated picture (GIF / animated WebP, rec v38): its frames as bitmaps, looped. width / height / close() like an
+// ImageBitmap; draw frameOf(pic, ms) (ms since it came on screen). Until v37 a GIF showed its first frame only.
+export class Anim {
+  constructor(frames, durs) {
+    this.frames = frames; this.durs = durs; this.total = durs.reduce((a, b) => a + b, 0) || 1;
+    this.width = frames[0].width; this.height = frames[0].height;
+  }
+  at(ms) {
+    let x = ((ms % this.total) + this.total) % this.total;
+    for (let i = 0; i < this.frames.length; i++) { if (x < this.durs[i]) return this.frames[i]; x -= this.durs[i]; }
+    return this.frames[this.frames.length - 1];
+  }
+  close() { for (const f of this.frames) f.close?.(); }
+}
+// What to draw of a picture at ms since it came on screen: the frame of an animated one, else the picture itself.
+export const frameOf = (pic, ms) => (pic?.frames ? pic.at(ms || 0) : pic);
+const ANIM_FRAMES = 300, ANIM_BYTES = 160e6; // at most 300 frames and ~160 MB of pixels (a phone)
+async function sniffType(blob) {
+  if (blob.type) return blob.type;
+  const b = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return "image/gif";
+  if (b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return "image/webp";
+  return "";
+}
+// The frames of an animated GIF / WebP (WebCodecs ImageDecoder), or null (one frame, or no ImageDecoder: a still).
+async function decodeAnim(blob) {
+  const type = await sniffType(blob);
+  if (!/gif|webp/i.test(type) || typeof ImageDecoder === "undefined") return null;
+  let dec = null;
+  const frames = [];
+  try {
+    if (!(await ImageDecoder.isTypeSupported(type))) return null;
+    dec = new ImageDecoder({ data: await blob.arrayBuffer(), type });
+    await dec.tracks.ready;
+    const tr = dec.tracks.selectedTrack;
+    if (!tr?.animated) return null;
+    await dec.completed;
+    const n = Math.min(ANIM_FRAMES, tr.frameCount || 1);
+    if (n < 2) return null;
+    const durs = [];
+    let size = null;
+    for (let i = 0; i < n; i++) {
+      const { image } = await dec.decode({ frameIndex: i });
+      if (!size) {
+        const W = image.displayWidth, H = image.displayHeight;
+        const s = Math.min(1, MAX_SIDE / Math.max(W, H), Math.sqrt(ANIM_BYTES / (4 * W * H * n)));
+        size = { resizeWidth: Math.max(1, Math.round(W * s)), resizeHeight: Math.max(1, Math.round(H * s)), resizeQuality: "high" };
+      }
+      durs.push(Math.max(20, (image.duration ?? 100000) / 1000)); // µs; 0 / tiny = 100 ms like the browsers
+      frames.push(await createImageBitmap(image, size));
+      image.close();
+    }
+    return new Anim(frames, durs);
+  } catch (e) {
+    console.warn("animated picture", e);
+    for (const f of frames) f.close();
+    return null;
+  } finally { dec?.close(); }
+}
 // Decode a picked image (Blob) to a bitmap no larger than MAX_SIDE. EXIF rotation is applied by the browser.
+// An animated GIF / WebP comes back as an Anim (v38).
 export async function decode(blob) {
+  const anim = await decodeAnim(blob);
+  if (anim) return anim;
   const full = await createImageBitmap(blob);
   const s = Math.min(1, MAX_SIDE / Math.max(full.width, full.height));
   if (s >= 1) return full;
@@ -190,7 +253,7 @@ function drawSegBase(g, w, h, seg, t, bitmaps, videos) {
   let s = cover ? Math.max(w / bmp.width, h / bmp.height) : Math.min(w / bmp.width, h / bmp.height);
   if (seg.kb) s *= 1 + Math.min(0.3, 0.025 * Math.max(0, t - seg.t) / 1000); // slow zoom in, up to 30%
   const dw = bmp.width * s, dh = bmp.height * s;
-  g.drawImage(bmp, (w - dw) / 2, (h - dh) / 2, dw, dh);
+  g.drawImage(frameOf(bmp, t - seg.t), (w - dw) / 2, (h - dh) / 2, dw, dh);
 }
 function drawBackground(g, w, h, at, t, bitmaps, videos) {
   const { cur, prev, p } = at;
@@ -303,7 +366,7 @@ function boxOf(m, bmp, w, h) {
   const dw = (m.w || 0.6) * w, dh = dw * bmp.height / bmp.width;
   return { cx: (m.x ?? 0.5) * w, cy: (m.y ?? 0.45) * h, dw, dh };
 }
-function drawImage(g, w, h, m, st, bmp, selected) {
+function drawImage(g, w, h, m, st, bmp, selected, age = 0) {
   const box = boxOf(m, bmp, w, h);
   if (!box || (bmp.src && !bmp.src.cur)) return null;
   const { dw, dh } = box, x = box.cx + st.dx * w, y = box.cy + st.dy * h;
@@ -319,7 +382,7 @@ function drawImage(g, w, h, m, st, bmp, selected) {
     g.beginPath(); g.roundRect(-dw / 2, -dh / 2, dw, dh, r); g.clip();
   }
   if (bmp.src) drawVideo(g, bmp.src.cur, bmp.src.rot, -dw / 2, -dh / 2, dw, dh);
-  else g.drawImage(bmp, -dw / 2, -dh / 2, dw, dh);
+  else g.drawImage(frameOf(bmp, age), -dw / 2, -dh / 2, dw, dh);
   g.restore();
   if (selected) { // the editor only: a dashed frame on the selected image
     g.save();
@@ -398,7 +461,7 @@ function drawImages(g, w, h, edit, t, bitmaps, videos, layer, sel) {
   for (const m of edit.media || []) {
     if ((m.layer === "back" ? "back" : "front") !== layer) continue;
     const st = stateAt(m, t);
-    const box = st ? drawImage(g, w, h, m, st, picOf(m, bitmaps, videos), m.id === sel) : null;
+    const box = st ? drawImage(g, w, h, m, st, picOf(m, bitmaps, videos), m.id === sel, t - m.t) : null;
     if (m.pin || m.pout) {
       // a still image's box is known after it is gone too; a pop-up video's comes from its last frame (lastBox)
       const b = box || (!m.vid && burstsOf(m, t).length ? boxOf(m, bitmaps?.get(m.img), w, h) : null);

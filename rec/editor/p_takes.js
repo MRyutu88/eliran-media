@@ -74,7 +74,7 @@ export function install(E) {
     const k = kindOf(id), it = find(id);
     if (k === "take") return { sec: it.from };
     if (k === "hold") return { dur: it.dur };
-    return { t: it.t, dur: it.dur, end: it.t + it.dur, o: span(it.t, it.t + it.dur) };
+    return { t: it.t, dur: it.dur, end: it.t + it.dur, o: span(it.t, it.t + it.dur, k === "media" || k === "text") };
   }
   // An edge moved by dO ms of output (+ = later). Every move starts again from the edit as it was (drag.before).
   function resize(d, dO) {
@@ -120,7 +120,9 @@ export function install(E) {
       return;
     }
     const it = find(d.sized), r = d.ref; // an effect, image or text: its start or end moves on the output
-    if (d.edge === "end") it.dur = Math.max(100, Math.round(T(Math.max(r.o[0], r.o[1] + dO)) - r.t));
+    if (d.edge === "end" && (k === "media" || k === "text")) // its end may be in a later take (v38): the length whose span ends there
+      it.dur = Math.max(100, Q().durUntil(r.t, Math.max(r.o[0] + 100, r.o[1] + dO), Math.max(r.dur, E.S.dur - r.t, Q().outLen)));
+    else if (d.edge === "end") it.dur = Math.max(100, Math.round(T(Math.max(r.o[0], r.o[1] + dO)) - r.t));
     else { const t = Math.round(T(Math.min(r.o[1] - 100, Math.max(0, r.o[0] + dO)))); it.t = Math.min(t, r.end - 100); it.dur = r.end - it.t; }
   }
   // The selected take dragged by dO ms: its place in the order among the takes that play.

@@ -95,7 +95,7 @@ export function install(E) {
     }));
     // a block from take time t to tEnd, placed on the output (a block inside a cut part shrinks to a stub at the cut)
     const item = (row, id, t, tEnd, label, bg, fg, minW = 18) => {
-      const [a, b] = span(t, tEnd);
+      const [a, b] = span(t, tEnd, row === "media" || row === "text"); // pictures, clips, texts go on over the next take (v38)
       const it = el("div", "it" + (E.S.sel === id ? " sel" : "") + (b - a < 1 && tEnd > t ? " gone" : ""), label);
       it.dataset.id = id;
       it.style.right = `${a * k}px`;

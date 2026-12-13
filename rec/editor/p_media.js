@@ -65,7 +65,7 @@ export function install(E) {
   const thumbOf = (bmp) => {
     const c = document.createElement("canvas"), s = 64 / Math.max(bmp.width, bmp.height);
     c.width = Math.max(1, Math.round(bmp.width * s)); c.height = Math.max(1, Math.round(bmp.height * s));
-    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    c.getContext("2d").drawImage(bmp.frames ? bmp.frames[0] : bmp, 0, 0, c.width, c.height);
     return c.toDataURL("image/png");
   };
   async function loadMedia(ids) {
@@ -137,7 +137,8 @@ export function install(E) {
     catch (e) { console.error(e); bmp.close(); ctx.say("לא הצלחתי לשמור את התמונה בטלפון (אין מקום?).", true); return null; }
     if (!E.S) { bmp.close(); return null; }
     E.S.bmp.set(id, bmp); E.S.thumbs.set(id, thumbOf(bmp));
-    const gif = /gif/i.test(file.type);
+    // v38: an animated GIF / WebP plays (layers.js Anim); a GIF that is still one picture here = no animation support
+    const gif = /gif/i.test(file.type) && !bmp.frames;
     ctx.say(gif ? "GIF נכנס כתמונה (הפריים הראשון)." : "");
     if (gif) setTimeout(() => ctx.say(""), 3000);
     return { id, type: file.type || "" };

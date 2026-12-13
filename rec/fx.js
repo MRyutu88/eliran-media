@@ -283,7 +283,7 @@ function emojiSprite(ch) {
 export function drawReaction(g, w, h, e, age, bmp) {
   const dur = e.dur || 2000;
   if (age < 0 || age > dur) return;
-  const src = e.img ? bmp?.get?.(e.img) : e.emoji ? emojiSprite(e.emoji) : null;
+  const src = e.img ? (bmp?.get?.(e.img)?.frames ? bmp.get(e.img).at(age) : bmp?.get?.(e.img)) : e.emoji ? emojiSprite(e.emoji) : null;
   if (!src) return;
   const ar = e.img ? (src.width || 1) / (src.height || 1) : 1;
   const p = age / dur, U = w, n = Math.max(1, Math.min(60, Math.round(e.n || 24))), r = rng(seedOf(e.id || "react"));

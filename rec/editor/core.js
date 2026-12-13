@@ -281,7 +281,7 @@ export function install(E) {
   const O = (t) => takeToOut(E.S.edit, t), T = (o) => outToTake(E.S.edit, o);
   const Q = () => seqOf(E.S.edit, E.S.dur);
   const outDur = () => Q().outLen;
-  const span = (t, tEnd) => Q().spanOut(t, tEnd); // an item from take time t to tEnd on the output: [o0, o1]
+  const span = (t, tEnd, free) => Q().spanOut(t, tEnd, free); // an item from take time t to tEnd on the output: [o0, o1]
   function setO(o) {
     const f = Q().at(Math.min(outDur(), Math.max(0, o)));
     E.S.o = f.o; E.S._tv = f.t; E.S.at = f.hold ? { hold: f.hold.id, hu: f.hu } : null;

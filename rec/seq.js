@@ -195,8 +195,10 @@ function build(edit, D) {
   const takeToOut = (t) => outOfU(ucont(t));          // where the moment t plays (after the holds before it)
   const startOut = (t) => outOfU(upoint(t));          // where something placed at t starts (with a hold at t)
   // an item from take time t0 to t1 on the output: [o0, o1], cut at the end of its run when the next piece is not the
-  // next moment of the take (a reordered take), so it never stretches over other takes
-  function spanOut(t0, t1) {
+  // next moment of the take (a reordered take), so it never stretches over other takes. free (pictures, pop-up videos,
+  // texts; rec v38): it goes on over the next take instead, for the rest of its length (the user, 14.12: a clip was
+  // stuck inside its take)
+  function spanOut(t0, t1, free = false) {
     const a = startOut(t0);
     if (!(t1 > t0)) return [a, a];
     const ue = t1 === Infinity ? Infinity : upoint(t1);
@@ -208,10 +210,22 @@ function build(edit, D) {
       b = p.o0 + Math.min(p.u1, ue) - p.u0;
       if (p.u1 >= ue - 1e-6) break;
       const q = pieces[i + 1];
-      if (!q || q.sec !== p.sec || q.u0 < p.u1 - 1e-6) break; // another take next, or back in time
+      if (!q || q.sec !== p.sec || q.u0 < p.u1 - 1e-6) { // another take next, or back in time
+        if (free && ue > p.u1) b = Math.min(outLen, b + (ue === Infinity ? outLen : ue - p.u1));
+        break;
+      }
       i++;
     }
     return [a, Math.max(a, b)];
+  }
+  // the take length from t0 whose free span (spanOut free) ends at output oEnd (an edge dragged on the output)
+  function durUntil(t0, oEnd, max) {
+    const a = spanOut(t0, t0)[0];
+    if (oEnd <= a) return 0;
+    let lo = 0, hi = Math.max(1, max);
+    if (spanOut(t0, t0 + hi, true)[1] < oEnd) return hi;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (spanOut(t0, t0 + mid, true)[1] < oEnd) lo = mid; else hi = mid; }
+    return hi;
   }
   // the output ranges where take range [t0, t1) is heard (play pieces only)
   function outRanges(t0, t1) {
@@ -229,7 +243,7 @@ function build(edit, D) {
     const l = kept[kept.length - 1];
     if (l && Math.abs(l.to - p.t0) <= EPS && l.o1 === p.o0) { l.to = p.t1; l.o1 = p.o1; } else kept.push({ from: p.t0, to: p.t1, o0: p.o0, o1: p.o1 });
   }
-  return { pieces, sections: order, byTake: secs, outLen, holds: holds.map((x) => x.h), at, takeToOut, startOut, spanOut, outRanges,
+  return { pieces, sections: order, byTake: secs, outLen, holds: holds.map((x) => x.h), at, takeToOut, startOut, spanOut, durUntil, outRanges,
            kept, ordered: order !== secs, last };
 }
 
@@ -278,8 +292,8 @@ function buildView(edit, s) {
     eliran: (edit.eliran || []).map((k) => { const y = map(k, k.move); if (k.move) y.move = Math.max(1, s.spanOut(k.t, k.t + k.move)[1] - y.t); return y; }),
     effects: (edit.effects || []).map((e) => { const y = map(e, e.dur); y.dur = Math.max(1, s.spanOut(e.t, e.t + e.dur)[1] - y.t); return y; }),
     bg: (edit.bg || []).map((b) => map(b, 0)),
-    media: (edit.media || []).map((m) => { const y = map(m, m.dur); y.dur = Math.max(0, s.spanOut(m.t, m.t + m.dur)[1] - y.t); return y; }),
-    texts: (edit.texts || []).map((m) => { const y = map(m, m.dur); y.dur = Math.max(0, s.spanOut(m.t, m.t + m.dur)[1] - y.t); return y; }),
+    media: (edit.media || []).map((m) => { const y = map(m, m.dur); y.dur = Math.max(0, s.spanOut(m.t, m.t + m.dur, true)[1] - y.t); return y; }),
+    texts: (edit.texts || []).map((m) => { const y = map(m, m.dur); y.dur = Math.max(0, s.spanOut(m.t, m.t + m.dur, true)[1] - y.t); return y; }),
   };
   for (const k of ["eliran", "effects", "bg", "media", "texts"]) viewLists.add(v[k]);
   return v;
