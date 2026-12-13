@@ -14,6 +14,7 @@ import { mediaIds } from "./layers.js";
 import { BodyRig, GROUPS, DEFAULTS, loadSettings, saveSettings, loadPresets, savePresets, checkPresets, buryPreset, checkSettings, sameSettings, PRESET_FILE } from "./body.js";
 import { createStudio } from "./studio.js";
 import { createAssets } from "./assets.js";
+import { createCloud } from "./cloud.js";
 import { createTicket } from "./ticket.js";
 import { desk, initDesk } from "./desk.js";
 import { createPC } from "./pc.js";
@@ -94,7 +95,12 @@ function idb(mode, fn, store = STORE) {
 }
 const saveModel = (file) => idb("readwrite", (s) => s.put({ blob: file, name: file.name, at: Date.now() }, "vrm"));
 const readModel = () => idb("readonly", (s) => s.get("vrm"));
-const putTake = (t) => idb("readwrite", (s) => s.put(t), TAKES);
+// version 40: a save of a cloud take also goes up to the cloud a few seconds later (cloud.js touched); the cloud itself
+// writes with putTakeRaw.
+const putTakeRaw = (t) => idb("readwrite", (s) => s.put(t), TAKES);
+let cloudTouched = () => {};
+const putTake = (t) => putTakeRaw(t).then((r) => { try { cloudTouched(t.id); } catch (e) { console.warn("cloud", e); } return r; });
+const getTake = (id) => idb("readonly", (s) => s.get(id), TAKES);
 const allTakes = async () => ((await idb("readonly", (s) => s.getAll(), TAKES)) || []).sort((a, b) => b.at - a.at);
 const delTake = (id) => idb("readwrite", (s) => s.delete(id), TAKES);
 // Images for the editor (layers.js), version 7: in the same "files" store under "media:<id>" (no database upgrade):
@@ -722,8 +728,20 @@ ui.importBtn.onclick = () => ui.importPick.click();
 ui.importPick.onchange = () => { const files = [...ui.importPick.files]; ui.importPick.value = ""; importTakes(files); };
 
 // ---- takes list ---------------------------------------------------------------------------------------------
-ui.takesBtn.onclick = () => { ui.takes.hidden = false; renderTakes(); };
+// Version 40: three tabs. "📱 בטלפון" / "💻 במחשב" = takes kept only in this browser (as before); "☁ ענן" = takes in
+// the studio repo (cloud.js), the same on every device; "🎬 סטודיו" = takes sent to the PC's studio (studio.js).
+const TAB_KEY = "eliran-takes-tab";
+let takesTab = ["local", "cloud", "studio"].includes(localStorage.getItem(TAB_KEY)) ? localStorage.getItem(TAB_KEY) : "local";
+function openTakes(tab) {
+  if (tab) { takesTab = tab; try { localStorage.setItem(TAB_KEY, tab); } catch {} }
+  ui.takes.hidden = false;
+  renderTakes();
+  if (cloud.connected()) cloud.refresh().then(() => { if (!ui.takes.hidden) renderTakes(); });
+}
+ui.takesBtn.onclick = () => openTakes();
 ui.takesClose.onclick = () => { ui.takes.hidden = true; };
+for (const b of document.querySelectorAll("#takes-tabs button")) b.onclick = () => openTakes(b.dataset.tab);
+window.__rec.openTakes = openTakes; // the tests
 function btn(text, fn, cls = "") {
   const b = document.createElement("button");
   b.textContent = text; b.onclick = fn; if (cls) b.className = cls;
@@ -737,37 +755,73 @@ async function countDrafts() {
   $("takes-n").textContent = n ? (n === 1 ? "טיוטה אחת" : `${n} טיוטות`) : "";
   return n;
 }
+// a take of this device that the cloud also has (it was put there, or it came down from there)
+const inCloud = (id) => cloud.isCloud(id) || !!cloud.list?.some((x) => x.id === id);
+const here = () => (desk() ? "במחשב" : "בטלפון"), there = () => (desk() ? "בטלפון" : "במחשב");
+const mb = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e8 ? 0 : 1)}MB` : `${Math.max(1, Math.round(n / 1e3))}KB`);
 async function renderTakes() {
   let list = [];
   try { list = await allTakes(); } catch (e) { console.error(e); }
+  for (const b of document.querySelectorAll("#takes-tabs button")) {
+    b.setAttribute("aria-pressed", String(b.dataset.tab === takesTab));
+    if (b.dataset.tab === "local") b.textContent = desk() ? "💻 במחשב" : "📱 בטלפון";
+  }
   ui.takesList.replaceChildren();
+  ui.takesList.dataset.tab = takesTab;
+  if (takesTab === "cloud") renderCloud(list);
+  else if (takesTab === "studio") renderStudio(list);
+  else renderLocal(list.filter((t) => !inCloud(t.id)));
+  countDrafts();
+}
+const heading = (text) => { const h = document.createElement("h2"); h.textContent = text; ui.takesList.append(h); };
+function renderLocal(list) {
   const drafts = list.filter(isDraft).sort((a, b) => (b.edit.updated || 0) - (a.edit.updated || 0)), rest = list.filter((t) => !isDraft(t));
-  ui.takesNote.textContent = list.length ? `${list.length} הקלטות, שמורות רק בדפדפן הזה${desk() ? "" : " בטלפון"}.${drafts.length ? ` ${drafts.length} טיוטות שעוד לא רונדרו.` : ""}` : "אין עדיין הקלטות.";
-  const heading = (text) => { const h = document.createElement("h2"); h.textContent = text; ui.takesList.append(h); };
+  ui.takesNote.textContent = list.length
+    ? `${list.length} הקלטות, שמורות רק ${here()} (בדפדפן הזה). "☁ לענן" = פתוחה גם ${there()}.${drafts.length ? ` ${drafts.length} טיוטות שעוד לא רונדרו.` : ""}`
+    : `אין הקלטות ששמורות רק ${here()}. הקלטה חדשה נשמרת כאן.`;
   if (drafts.length) heading("📝 טיוטות (עריכה שעוד לא יצאה לווידאו)");
   drafts.forEach((t) => takeItem(t, true));
   if (drafts.length && rest.length) heading("כל ההקלטות");
   rest.forEach((t) => takeItem(t, false));
-  countDrafts();
+}
+function takeHead(li, t, draft) {
+  const head = document.createElement("div"), name = document.createElement("b");
+  name.textContent = t.name;
+  if (draft || (t.edit && t.kind !== "render")) {
+    const b = document.createElement("span"); b.className = "badge" + (draft ? "" : " done");
+    b.textContent = draft ? "📝 טיוטה" : "✓ יצא לווידאו";
+    name.append(b);
+  }
+  head.append(name);
+  li.append(head);
+  return { head, name };
+}
+async function toCloud(t) {
+  if (!cloud.connected()) {
+    if (confirm("הענן נמצא בסטודיו: צריך לחבר אותו פעם אחת בכל מכשיר (⚙ הגדרות ← 🔗 סטודיו). לפתוח עכשיו?")) { ui.takes.hidden = true; openSettings("studio"); }
+    return;
+  }
+  try {
+    await cloud.upload(t);
+    say(`☁ "${t.name}" בענן. ${there()}: 🎞 הקלטות ← ☁ ענן.`); setTimeout(() => say(""), 5000);
+    openTakes("cloud");
+  } catch (e) { console.error(e); say("ההעלאה לענן נכשלה: " + (cloud.error || e.message || e), true); renderTakes(); }
 }
 function takeItem(t, draft) {
   {
-    const li = document.createElement("li"), head = document.createElement("div"), name = document.createElement("b");
-    const meta = document.createElement("span"), row = document.createElement("div");
-    name.textContent = t.name;
-    if (draft || (t.edit && t.kind !== "render")) {
-      const b = document.createElement("span"); b.className = "badge" + (draft ? "" : " done");
-      b.textContent = draft ? "📝 טיוטה" : "✓ יצא לווידאו";
-      name.append(b);
-    }
+    const li = document.createElement("li"), meta = document.createElement("span"), row = document.createElement("div");
+    const { head } = takeHead(li, t, draft);
     if (draft) li.className = "draft";
     meta.textContent = isolate([niceDate(t.at), fmt(t.ms), t.audio ? "" : "בלי קול", t.video ? "" : "מקובץ ביצוע (אין וידאו עד רנדר)",
       t.kind === "render" && t.render ? `ערוך ${t.render.h}p${t.render.fps}` : draft ? `נערך ${niceDate(t.edit.updated || t.at)}` : ""]);
-    head.append(name, meta);
+    head.append(meta);
+    const up = cloud.busy(t.id);
+    if (up) head.append(progressLine(up));
     row.className = "chips";
     row.append(
       ...(t.video ? [btn("▶ צפה", () => { ui.takes.hidden = true; openResult(t); })] : []),
       btn(draft ? "✂ המשך לערוך" : t.edit && t.kind !== "render" ? "✂ ערוך שוב" : "✂ ערוך", () => { ui.takes.hidden = true; openEditor(t); }),
+      btn("☁ לענן", (e) => { e.target.disabled = true; toCloud(t); }, "cloud-up"),
       btn("↻ נגן מחדש", () => { ui.takes.hidden = true; startReplay(t); }),
       ...(t.kind === "render" ? [] : [btn(studio.sent(t.id) ? "📤 נשלח ✓ (שוב)" : "📤 לסטודיו", () => { ui.takes.hidden = true; studio.open(t); })]),
       ...(t.video ? [btn("שתף", () => shareTake(t)), btn("שמור וידאו", () => download(t.video, videoFile(t).name))] : []),
@@ -781,7 +835,118 @@ function takeItem(t, draft) {
         await delTake(t.id); renderTakes(); gcMedia();
       }, "danger"),
     );
-    li.append(head, row);
+    li.append(row);
+    ui.takesList.append(li);
+  }
+}
+function progressLine(p) {
+  const s = document.createElement("span");
+  s.className = "cloud-prog";
+  s.textContent = p.total ? `${p.text}… ${Math.round((100 * p.done) / p.total)}% (${mb(p.done)} מתוך ${mb(p.total)})` : `${p.text}…`;
+  return s;
+}
+
+// ☁ ענן: every take in the cloud (newest change first), with what this device has of it
+function renderCloud(list) {
+  if (!cloud.connected()) {
+    ui.takesNote.textContent = `הענן שומר הקלטות בסטודיו, כדי לפתוח אותן גם ${there()} בלי להעביר. צריך לחבר את הסטודיו פעם אחת בכל מכשיר.`;
+    const li = document.createElement("li");
+    li.append(btn("🔗 לחבר את הסטודיו", () => { ui.takes.hidden = true; openSettings("studio"); }, "main"));
+    ui.takesList.append(li);
+    return;
+  }
+  const local = new Map(list.map((t) => [t.id, t]));
+  const items = [...(cloud.list || [])];
+  // cloud takes kept here that the list does not have (offline, or on their way up)
+  for (const t of list) if (cloud.isCloud(t.id) && !items.some((x) => x.id === t.id)) items.push({ id: t.id, meta: null, t });
+  const err = cloud.error;
+  ui.takesNote.textContent = (cloud.list ? `${cloud.list.length} הקלטות בענן: נפתחות בטלפון ובמחשב. כל שינוי נשמר לענן לבד.`
+    : "טוען את הענן…") + (err ? ` ⚠ ${err}` : "");
+  if (!items.length && cloud.list) {
+    const li = document.createElement("li");
+    li.append(Object.assign(document.createElement("span"), { textContent: `עוד אין כאן כלום. בלשונית "${desk() ? "💻 במחשב" : "📱 בטלפון"}", "☁ לענן" בהקלטה מעלה אותה לכאן עם העריכה וכל התמונות והסרטונים שלה.` }));
+    ui.takesList.append(li);
+  }
+  for (const x of items) cloudItem(x, local.get(x.id));
+}
+function cloudItem(x, t) {
+  const m = x.meta, info = m?.take || t || {}, li = document.createElement("li"), meta = document.createElement("span"), row = document.createElement("div");
+  const draft = isDraft(info);
+  const { head, name } = takeHead(li, { ...info, name: info.name || x.id }, draft);
+  if (draft) li.className = "draft";
+  const state = m ? cloud.stateOf(x, t) : "ahead", mine = cloud.local(x.id), busy = cloud.busy(x.id);
+  const tag = (text, cls = "") => { const b = document.createElement("span"); b.className = "badge " + cls; b.textContent = text; name.append(b); };
+  if (busy) tag(busy.text.startsWith("⬇") ? "⬇ מוריד" : "⬆ שומר…", "st-new");
+  else if (state === "none") tag("☁ רק בענן", "st-new");
+  else if (state === "older") tag("⬇ בענן יש גרסה חדשה יותר", "st-new");
+  else if (state === "both") tag("⚠ שתי גרסאות", "st-new");
+  else if (state === "ahead" || mine?.dirty) tag(cloud.error ? "⚠ עוד לא עלה לענן" : "⏳ שומר לענן…", "st-new");
+  else tag(`✓ גם ${here()}`, "done");
+  const bytes = m ? (m.files?.perf?.bytes || 0) + (m.files?.video?.bytes || 0) + (m.media || []).reduce((s, y) => s + (y.bytes || 0), 0) : 0;
+  meta.textContent = isolate([info.at ? niceDate(info.at) : "", info.ms ? fmt(info.ms) : "",
+    m ? `נשמר ${m.by === "pc" ? "במחשב" : "בטלפון"} ${niceDate(m.updated)}` : "", m?.media?.length ? `${m.media.length} קבצי מדיה` : "", bytes ? mb(bytes) : "",
+    info.kind === "render" && info.render ? `ערוך ${info.render.h}p${info.render.fps}` : ""]);
+  head.append(meta);
+  if (busy) head.append(progressLine(busy));
+  // every action on the take first brings the newest version here
+  const ready = async () => {
+    try { const r = await cloud.prepare(x.id); if (!r) renderTakes(); return r; }
+    catch (e) { console.error(e); say("לא הצלחתי להוריד מהענן: " + (cloud.error || e.message || e), true); renderTakes(); return null; }
+  };
+  const act = (text, fn, cls = "") => btn(text, async (e) => {
+    e.target.disabled = true;
+    const r = await ready();
+    if (r) await fn(r); else e.target.disabled = false;
+  }, cls);
+  row.className = "chips";
+  row.append(
+    ...(m?.files?.video || t?.video ? [act("▶ צפה", (r) => { ui.takes.hidden = true; openResult(r); })] : []),
+    ...(info.kind === "render" ? [] : [act(draft ? "✂ המשך לערוך" : info.edit ? "✂ ערוך שוב" : "✂ ערוך", (r) => { ui.takes.hidden = true; openEditor(r); }, state === "none" || state === "older" ? "cloud-up" : "")]),
+    act("↻ נגן מחדש", (r) => { ui.takes.hidden = true; startReplay(r); }),
+    ...(info.kind === "render" ? [] : [act(studio.sent(x.id) ? "📤 נשלח ✓ (שוב)" : "📤 לסטודיו", (r) => { ui.takes.hidden = true; studio.open(r); })]),
+    act("✎ שם", async (r) => {
+      const n = prompt("שם להקלטה:", r.name);
+      if (n && n.trim()) { r.name = n.trim().slice(0, 60); await putTake(r); await cloud.flush(r.id); }
+      renderTakes();
+    }),
+    ...(t ? [btn(`🧹 פנה מה${desk() ? "מחשב" : "טלפון"}`, async (e) => {
+      if (!confirm(`להוריד את "${info.name}" מה${desk() ? "מחשב" : "טלפון"}? היא נשארת בענן, ואפשר לפתוח אותה שוב מכאן.`)) return;
+      e.target.disabled = true;
+      try { await cloud.dropLocal(x.id); gcMedia(); }
+      catch (err) { console.error(err); say("היא עוד לא עלתה לענן, אז היא נשארת כאן. נסה שוב כשיש חיבור.", true); }
+      renderTakes();
+    })] : []),
+    ...(m ? [btn("🗑 מחק מהענן", async (e) => {
+      if (!confirm(`למחוק את "${info.name}" מהענן?${t ? ` העותק ${here()} יישאר, בלשונית "${desk() ? "💻 במחשב" : "📱 בטלפון"}".` : ` אין לה עותק ${here()}, אז היא תימחק לגמרי מכאן.`}`)) return;
+      e.target.disabled = true;
+      try { await cloud.remove(x.id); } catch (err) { console.error(err); say("המחיקה מהענן נכשלה: " + (err.message || err), true); }
+      renderTakes();
+    }, "danger")] : []),
+  );
+  li.append(row);
+  ui.takesList.append(li);
+}
+
+// 🎬 סטודיו: the takes of this device sent to the PC's studio (📤 לסטודיו); the studio panel has their state
+function renderStudio(list) {
+  const sent = list.map((t) => [t, studio.sent(t.id)]).filter(([, s]) => s).sort((a, b) => b[1].at - a[1].at);
+  ui.takesNote.textContent = sent.length
+    ? `${sent.length} הקלטות נשלחו לסטודיו במחשב (תמלול, "✨ ערוך לי"). מה קורה עם כל אחת: 🎬 פתח את הסטודיו.`
+    : "עוד לא נשלחו מכאן הקלטות לסטודיו. \"📤 לסטודיו\" בהקלטה שולח אותה למחשב: תמלול, חיתוך שתיקות, ו-\"✨ ערוך לי\" של Claude.";
+  const top = document.createElement("li");
+  top.append(btn("🎬 פתח את הסטודיו", () => { ui.takes.hidden = true; studio.open(); }, "main"));
+  ui.takesList.append(top);
+  for (const [t, s] of sent) {
+    const li = document.createElement("li"), meta = document.createElement("span"), row = document.createElement("div");
+    const { head } = takeHead(li, t, isDraft(t));
+    meta.textContent = isolate([`נשלח ${niceDate(s.at)}`, fmt(t.ms), s.want === "edit" ? "✨ ערוך לי" : "", inCloud(t.id) ? "☁ בענן" : `שמורה ${here()}`]);
+    head.append(meta);
+    row.className = "chips";
+    row.append(btn("✂ ערוך", async () => {
+      const r = inCloud(t.id) && cloud.connected() ? await cloud.prepare(t.id).catch(() => t) : t;
+      if (r) { ui.takes.hidden = true; openEditor(r); }
+    }));
+    li.append(row);
     ui.takesList.append(li);
   }
 }
@@ -902,6 +1067,11 @@ const pc = createPC(); // this computer's studio server (pc.js), used only after
 const assets = createAssets({ idb, putMedia, getMedia, changed: () => studioNow()?.presetsChanged(),
   fetchFile: (e) => studioNow()?.assetFile(e) });
 window.__rec.assets = assets; // the tests (tests/rec/media_test.py)
+// version 40: ☁ the cloud (cloud.js): takes kept in the studio repo, opened from the phone and the computer alike
+let takesPaint = null;
+const cloud = createCloud({ allTakes, getTake, putTake: putTakeRaw, delTake, getMedia, putMedia, assets, say,
+  changed: () => { if (ui.takes.hidden || takesPaint) return; takesPaint = setTimeout(() => { takesPaint = null; renderTakes(); }, 250); } });
+cloudTouched = (id) => cloud.touched(id);
 // ---- editor ("ערוך": timeline on a take, offline render; editor.js) -------------------------------------------------
 const editor = createEditor({
   stage,
@@ -925,7 +1095,11 @@ const editor = createEditor({
     gcMedia();
     if (media) keepAwake();
     countDrafts();
-    if (saved) { say("📝 הטיוטה נשמרה. חוזרים אליה מ-🎞 הקלטות, ומרנדרים כשמוכנים."); setTimeout(() => say(""), 3500); }
+    const open = editor.state?.rec?.id ?? lastOpened;
+    if (open != null && cloud.isCloud(open)) { // version 40: a cloud take goes up now, and says so
+      say("☁ שומר בענן…");
+      cloud.flush(open).then((ok) => { say(ok ? "☁ נשמר בענן: אפשר להמשיך מכל מכשיר." : "⚠ עוד לא עלה לענן (אין רשת?). נשמר כאן, ויעלה לבד כשיהיה חיבור.", !ok); setTimeout(() => say(""), 4500); });
+    } else if (saved) { say("📝 הטיוטה נשמרה. חוזרים אליה מ-🎞 הקלטות, ומרנדרים כשמוכנים."); setTimeout(() => say(""), 3500); }
   },
 });
 // ---- settings ("⚙ הגדרות"): two tabs. "🕺 תנועה" = motion presets + the body extras (body.js); "🎤 קול" = voice.js ----
@@ -1290,9 +1464,11 @@ if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWor
   }
 }
 
+let lastOpened = null; // the take the editor has (version 40: its cloud save when the editor closes)
 function openEditor(t) {
   if (!stage.vrm || liveRec) return;
   stopReplay();
+  lastOpened = t?.id ?? null;
   return editor.open(t);
 }
 

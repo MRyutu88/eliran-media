@@ -20,11 +20,11 @@
      minutes; mixed old/new files crashed the page on "טוען…" (25.11). So every local module is loaded as file.js?v=N:
      the script below writes the import map (the CDN packages + each file in MODS -> ?v=N) and app.js?v=N is started at
      the end of the body. A new .js file of the page must be added to MODS (tests/rec/version.mjs checks it). -->
-<meta name="rec-version" content="39">
+<meta name="rec-version" content="40">
 <script>
   (function () {
     var V = document.querySelector('meta[name="rec-version"]').content;
-    var MODS = ["app", "assets", "avatar", "body", "clipcore", "cuts", "desk", "edit", "editor", "fx", "gradui", "grads", "joins", "layers", "links", "look",
+    var MODS = ["app", "assets", "avatar", "body", "clipcore", "cloud", "cuts", "desk", "edit", "editor", "fx", "gradui", "grads", "joins", "layers", "links", "look",
       "mapping", "music", "pc", "recorder", "render", "seq", "sfx", "sfx_voice", "studio", "reacts", "subs", "take", "text", "ticket", "titles",
       "tracking", "ui_icons", "video", "voice",
       "editor/cmd", "editor/core", "editor/groups", "editor/helpers", "editor/p_cuts", "editor/p_library", "editor/p_markers", "editor/p_media", "editor/p_mediawin",
@@ -478,6 +478,12 @@
   #ed-saved[data-state="fail"] { color: var(--raspberry); font-weight: 700; }
   #takes-list h2 { font-size: 14px; color: var(--dim); margin: 6px 2px 0; font-weight: 600; }
   #takes-list li.draft { box-shadow: inset 0 0 0 1px var(--hot); }
+  /* rec 40: the three tabs of 🎞 הקלטות (local / ☁ cloud / 🎬 studio) and a cloud upload's progress */
+  #takes-tabs { flex: 0 0 auto; }
+  #takes-tabs button { flex: 1; font-size: 14px; padding: 9px 6px; }
+  #takes-list span.cloud-prog { color: var(--hot); font-size: 13px; }
+  #takes-list button.cloud-up { border-color: var(--hot); }
+  #takes-list li span.badge.st-new { color: var(--hot); }
   .badge { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--hot); color: var(--ink);
            font-weight: 700; margin-inline-start: 6px; vertical-align: 2px; }
   .badge.done { background: var(--ok); }
@@ -791,6 +797,9 @@
 
 <div id="takes" hidden>
   <header><h1>🎞 הקלטות</h1><button id="takes-import">📂 לפתוח קובץ ביצוע</button><input id="takes-pick" type="file" accept=".eliperf" multiple hidden><button id="takes-close">סגור</button></header>
+  <div id="takes-tabs" class="set-tabs" role="tablist" aria-label="איפה ההקלטות">
+    <button data-tab="local" aria-pressed="true">📱 בטלפון</button><button data-tab="cloud" aria-pressed="false">☁ ענן</button><button data-tab="studio" aria-pressed="false">🎬 סטודיו</button>
+  </div>
   <p id="takes-note" class="hint"></p>
   <ul id="takes-list"></ul>
 </div>

@@ -65,7 +65,7 @@ const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).sl
 
 // ---- settings and local state ---------------------------------------------------------------------------------
 // localStorage "eliran-studio" = {token, repo?, api?, part?} (repo/api/part: only the tests change them)
-function loadCfg() {
+export function loadCfg() {
   try {
     const c = JSON.parse(localStorage.getItem(CFG_KEY) || "{}");
     return { token: typeof c.token === "string" ? c.token : "", repo: c.repo || REPO, api: (c.api || API).replace(/\/$/, ""), part: Number(c.part) || PART };
@@ -84,7 +84,7 @@ function loadState() {
 
 // ---- the GitHub API ---------------------------------------------------------------------------------------------
 class ApiError extends Error { constructor(status, text) { super(`${status} ${text.slice(0, 200)}`); this.status = status; } }
-function why(e) {
+export function why(e) {
   if (e?.status === 401) return "הטוקן לא תקין או שפג תוקפו. אפשר ליצור חדש ולהדביק ב-⚙ הגדרות ← 🔗 סטודיו.";
   if (e?.status === 403) return "לטוקן אין הרשאה (צריך Contents: Read and write על eliran-studio).";
   if (e?.status === 404) return "הטוקן לא רואה את הריפו eliran-studio (בחרת אותו ב-Only select repositories?).";
@@ -93,7 +93,7 @@ function why(e) {
   return "משהו נכשל: " + (e?.message || e);
 }
 
-function makeApi(cfg) {
+export function makeApi(cfg) {
   const base = `${cfg.api}/repos/${cfg.repo}`;
   async function gh(path, { method = "GET", body, raw = false } = {}) {
     for (let n = 0; ; n++) {
