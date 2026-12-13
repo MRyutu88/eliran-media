@@ -65,17 +65,56 @@ export function install(E) {
   }
   async function askTranscript() {
     const s0 = E.S;
-    if (!ctx.studio?.askTranscript) return;
+    if (!ctx.studio?.askTranscript || s0.txSending) return; // rec 39: one send at a time (a second tap sent the take twice)
+    s0.txSending = true;
+    if (E.S.sel === "subs") sheet(); // the button gives way to the meter at once, before the take is read
     try {
       await ctx.putTake(s0.rec); // the studio sends the saved take
       await ctx.studio.askTranscript(s0.rec);
-      s0.txAsked = true;
+      s0.txAsked = Date.now();
       flash("💬 ביקשתי תמלול. המילים יחזרו לכאן כשהמחשב מוכן.");
     } catch (e) {
       console.warn("askTranscript", e);
       flash("לא הצלחתי לבקש תמלול: " + (e.message || e.name), true);
+    } finally {
+      s0.txSending = false;
     }
     if (E.S === s0 && E.S.sel === "subs") sheet();
+  }
+  // -- the transcript meter (rec 39): 📤 שולח -> ⏳ ממתין למחשב -> 🎙 מתמלל -> ✓ מוכן, under "💬 כתוביות" while the
+  // words of a sent take have not come back. The stage comes from studio.js txState; the studio calls E.txPaint on every
+  // uploaded part and after every sync (every 15 s while a transcript is pending), and the meter repaints in place.
+  const TX_STEPS = [["send", "📤 שולח"], ["wait", "⏳ ממתין למחשב"], ["work", "🎙 מתמלל"], ["done", "✓ מוכן"]];
+  function txStage() {
+    if (!E.S) return null;
+    let st = ctx.studio?.txState?.(E.S.rec.id) || null;
+    if (E.S.txSending && st?.stage !== "send") st = { stage: "send", done: 0, total: 0, known: true };
+    if (!st && E.S.txAsked) st = { stage: "wait", asked: E.S.txAsked, known: false };
+    return st?.stage === "done" ? null : st; // done: the words are on the take and the panel offers them
+  }
+  const mbs = (n) => (n / 2 ** 20).toFixed(n < 10 * 2 ** 20 ? 1 : 0);
+  function fillMeter(box, st) {
+    const at = TX_STEPS.findIndex((x) => x[0] === st.stage);
+    const steps = el("div", "ed-txm-steps");
+    TX_STEPS.forEach(([, label], i) => steps.append(el("span", i < at ? "past" : i === at ? "now" : "", label)));
+    const pct = st.total ? Math.min(100, Math.round((100 * st.done) / st.total)) : 0;
+    const bar = el("b", st.stage === "send" ? "" : "busy"), fill = el("i");
+    if (st.stage === "send") fill.style.width = `${pct}%`;
+    bar.append(fill);
+    const mins = st.asked ? (Date.now() - st.asked) / 60000 : 0, late = st.stage !== "send" && mins > 5;
+    const note = st.stage === "send" ? (st.total ? `נשלחו ${pct}% (${mbs(st.done)} מתוך ${mbs(st.total)} מ״ב). לא לסגור את הדף עד שזה נגמר.` : "מכין את ההקלטה לשליחה…")
+      : !st.known ? "בודק מול הסטודיו…"
+      : late ? "לוקח יותר מהרגיל. אם המחשב כבוי, זה ימשיך כשיידלק. בינתיים אפשר להקליד את הטקסט למטה ולפזר."
+      : st.stage === "wait" ? "ההקלטה בסטודיו. המחשב ייקח אותה כשהוא דלוק (או כשסשן בענן רץ). בודק כל 15 שניות."
+      : "המחשב מתמלל את ההקלטה. בדרך כלל פחות מדקה.";
+    box.replaceChildren(steps, bar, el("p", "ed-tip", note));
+    if (late) box.append(buttons("", [["💬 לבקש שוב", askTranscript]]));
+  }
+  function txPaint() {
+    const box = ui.shBody?.querySelector(".ed-txm");
+    if (!box || !E.S || E.S.sel !== "subs") return;
+    const st = txStage();
+    if (st) fillMeter(box, st); else sheet();
   }
   function subsPanel(body) {
     const subs = E.S.edit.subs, tx = E.S.rec.transcript;
@@ -93,9 +132,11 @@ export function install(E) {
     } else {
       // session 8, "💬 רק תמלול": the take goes to the studio with want "transcribe" (no Claude edits it); the PC, or a cloud
       // session (`studio.py edit-transcripts`), writes the words and the loop in studio.js puts them on the take
-      body.append(el("p", "ed-tip", E.S.txAsked ? "⏳ ביקשתי תמלול. כשהמחשב דלוק (או שסשן בענן רץ) המילים יחזרו לכאן לבד."
-        : "כתוביות מדויקות מגיעות מהתמלול: 💬 רק תמלול שולח את ההקלטה לסטודיו, והמילים עם הזמנים חוזרות לכאן (בלי ש-Claude יערוך). בינתיים אפשר להקליד:"),
-      buttons("", [[E.S.txAsked ? "💬 לבקש שוב" : "💬 רק תמלול", askTranscript, "main"]]));
+      // rec 39: once sent, the meter takes the button's place (txStage)
+      const st = txStage();
+      if (st) { const box = el("div", "ed-txm"); fillMeter(box, st); body.append(box); }
+      else body.append(el("p", "ed-tip", "כתוביות מדויקות מגיעות מהתמלול: 💬 רק תמלול שולח את ההקלטה לסטודיו, והמילים עם הזמנים חוזרות לכאן (בלי ש-Claude יערוך). בינתיים אפשר להקליד:"),
+        buttons("", [["💬 רק תמלול", askTranscript, "main"]]));
     }
     const wrap = el("div", "ed-field"), ta = el("textarea", "ed-text");
     ta.dir = "auto"; ta.rows = 2; ta.value = E.S.subText; ta.placeholder = "מה נאמר בהקלטה";
@@ -154,5 +195,5 @@ export function install(E) {
     );
   }
 
-  Object.assign(E, { spread, transcribeHere, subsPanel, shiftPage, pagePanel });
+  Object.assign(E, { spread, transcribeHere, subsPanel, shiftPage, pagePanel, txPaint });
 }

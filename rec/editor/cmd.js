@@ -101,6 +101,7 @@ export function install(E) {
     dup: () => dupItem(),
     hasClip: () => !!E.clip && !!E.S,
     transcriptArrived() { if (E.S && (E.S.sel === "subs" || E.S.sel === "words")) { E.S.txAsked = false; sheet(); } },
+    txPaint: () => E.txPaint?.(), // rec 39: the studio's upload / sync moved the transcript meter (p_subs.js)
     toggle: () => ui.play.onclick(),
     jump: (o) => E.S && jump(o),
     nudge: (ms) => E.S && jump(Math.max(0, E.S.o + ms)),

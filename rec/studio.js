@@ -54,7 +54,7 @@ import { checkIndex, mergeAssets, sameIndex } from "./assets.js";
 
 const CFG_KEY = "eliran-studio", STATE_KEY = "eliran-studio-state";
 const REPO = "MRyutu88/eliran-studio", API = "https://api.github.com", PART = 32 * 2 ** 20;
-const POLL_MS = 60_000;
+const POLL_MS = 60_000, TX_POLL_MS = 15_000; // TX: while a transcript this phone asked for has not come back (rec 39)
 const FSI = "⁨", PDI = "⁩";
 const iso = (parts) => parts.filter(Boolean).map((x) => FSI + x + PDI).join(" · ");
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -191,6 +191,7 @@ export function createStudio(ctx) {
   let remote = emptyRemote();
   let clips = new Map(); // lib -> local clip record (without the blob)
   let sending = null, busy = false, inflight = null, timer = null, lastErr = "", progress = null, viewing = null, viewUrl = null;
+  let sendingTake = null; // {id, done, total} while a take uploads: the editor's transcript meter shows the percent (rec 39)
   let wanted = ""; // a link to bring (#get from the Newsroom), shown on top until done
   let arrived = null; // {ok, libs}: what came in by a share / the gallery, shown on top until "✓ הבנתי"
   const jsonCache = new Map(); // blob sha -> parsed JSON (immutable)
@@ -268,7 +269,7 @@ export function createStudio(ctx) {
       lastErr = why(e);
     } finally {
       busy = false; progress = null;
-      paint(); schedule();
+      paint(); schedule(); ctx.txChanged?.();
     }
   }
   // the motion presets: merge the repo's with this browser's; push when the merge has something the repo lacks
@@ -364,7 +365,8 @@ export function createStudio(ctx) {
     const waiting = remote.requests.some((r) => state.requests[r.id] && (r.status === "new" || r.status === "working"))
       || Object.keys(state.requests).some((id) => !remote.requests.find((r) => r.id === id) && Date.now() - state.requests[id].at < 86_400_000)
       || Object.values(state.sent).some((s) => editState(s).waiting && Date.now() - (s.asked || s.at) < 6 * 3_600_000);
-    if (!ui.panel.hidden || waiting) timer = setTimeout(() => sync({ quiet: true }), POLL_MS);
+    const tx = txPending(); // rec 39: before, a "💬 רק תמלול" alone was never polled, so its words came only with another sync
+    if (!ui.panel.hidden || waiting || tx) timer = setTimeout(() => sync({ quiet: true }), tx ? TX_POLL_MS : POLL_MS);
   }
 
   async function fetchClip(lib) {
@@ -474,28 +476,31 @@ export function createStudio(ctx) {
     for (const lib of libs) if (!remote.media[lib]) { const c = await getClip(lib); if (c?.blob) up.push(c); }
     const total = [...items, ...up].reduce((a, x) => a + x.blob.size, 0);
     let done = 0;
-    const onBytes = (n) => { done += n; progress = { ...progress, done }; paintProgress(); };
+    const onBytes = (n) => { done += n; progress = { ...progress, done }; paintProgress(); if (sendingTake) { sendingTake.done = done; ctx.txChanged?.(); } };
     progress = { text: up.length ? "📤 שולח את ההקלטה והקליפים…" : "📤 שולח…", done: 0, total }; paint();
-    const changes = {}, pushed = {};
-    for (const it of items) Object.assign(changes, await api.write(`inbox/${req}/${it.name}`, it.blob, onBytes));
-    for (const c of up) {
-      const name = `clip.${/webm/.test(c.type) ? "webm" : /quicktime/.test(c.type) ? "mov" : "mp4"}`;
-      Object.assign(changes, await api.write(`media/${c.lib}/${name}`, c.blob, onBytes));
-      pushed[c.lib] = clipInfo(c, name);
-      changes[`media/${c.lib}/info.json`] = await api.putBlob(new Blob([JSON.stringify(pushed[c.lib], null, 1)], { type: "application/json" }));
-    }
-    const meta = { format: "eliran-studio-inbox", version: 1, id: req, kind: "take", by: "phone", at: Date.now(),
-      take: { id: t.id, name: t.name, ms: t.ms, at: t.at, videoType: t.videoType, dets: t.dets, audioStartMs }, opId: t.opId || null, ...(t.op ? { op: { ...t.op, ...(t.opMats?.length ? { materials: t.opMats } : {}) } } : {}),
-      notes, links, markers: t.edit?.markers || [], edit: withEdit && t.edit ? t.edit : null, ...(want ? { want } : {}),
-      ...(libs.length ? { clips: libs } : {}),
-      files: items.map((x) => ({ name: x.name, bytes: x.blob.size, type: x.type, ...(x.orig ? { orig: x.orig } : {}) })) };
-    changes[`inbox/${req}/request.json`] = await api.putBlob(new Blob([JSON.stringify(meta, null, 1)], { type: "application/json" }));
-    await api.commit(changes, `phone: take "${t.name}"` + (up.length ? ` + ${up.length} clip(s)` : ""));
-    Object.assign(remote.media, pushed);
-    state.sent[t.id] = { req, at: Date.now(), name: t.name, ...(want ? { want, asked: Date.now() } : {}) };
-    saveState();
-    progress = null;
-    return req;
+    sendingTake = { id: t.id, done: 0, total }; ctx.txChanged?.();
+    try {
+      const changes = {}, pushed = {};
+      for (const it of items) Object.assign(changes, await api.write(`inbox/${req}/${it.name}`, it.blob, onBytes));
+      for (const c of up) {
+        const name = `clip.${/webm/.test(c.type) ? "webm" : /quicktime/.test(c.type) ? "mov" : "mp4"}`;
+        Object.assign(changes, await api.write(`media/${c.lib}/${name}`, c.blob, onBytes));
+        pushed[c.lib] = clipInfo(c, name);
+        changes[`media/${c.lib}/info.json`] = await api.putBlob(new Blob([JSON.stringify(pushed[c.lib], null, 1)], { type: "application/json" }));
+      }
+      const meta = { format: "eliran-studio-inbox", version: 1, id: req, kind: "take", by: "phone", at: Date.now(),
+        take: { id: t.id, name: t.name, ms: t.ms, at: t.at, videoType: t.videoType, dets: t.dets, audioStartMs }, opId: t.opId || null, ...(t.op ? { op: { ...t.op, ...(t.opMats?.length ? { materials: t.opMats } : {}) } } : {}),
+        notes, links, markers: t.edit?.markers || [], edit: withEdit && t.edit ? t.edit : null, ...(want ? { want } : {}),
+        ...(libs.length ? { clips: libs } : {}),
+        files: items.map((x) => ({ name: x.name, bytes: x.blob.size, type: x.type, ...(x.orig ? { orig: x.orig } : {}) })) };
+      changes[`inbox/${req}/request.json`] = await api.putBlob(new Blob([JSON.stringify(meta, null, 1)], { type: "application/json" }));
+      await api.commit(changes, `phone: take "${t.name}"` + (up.length ? ` + ${up.length} clip(s)` : ""));
+      Object.assign(remote.media, pushed);
+      state.sent[t.id] = { req, at: Date.now(), name: t.name, ...(want ? { want, asked: Date.now() } : {}) };
+      saveState();
+      progress = null;
+      return req;
+    } finally { sendingTake = null; }
   }
 
   async function requestDownload(url, from, to, note) {
@@ -545,10 +550,26 @@ export function createStudio(ctx) {
       await putJson(`inbox/${s.req}/transcribe.json`, { format: "eliran-studio-want-transcript", version: 1, id: s.req, at: Date.now() }, `phone: transcript ${s.req}`);
       delete s.tx; saveState();
     } else await sendTake(t, { notes: "", links: [], withEdit: false, files: [], want: "transcribe", clips: [] });
+    state.sent[t.id].txAsk = Date.now(); saveState(); // the meter's clock, and the faster polling (schedule)
     remote.head = null;
     sync({ quiet: true });
     return s ? "asked" : "sent";
   }
+  // where the transcript of a take is, for the meter in the editor's "💬 כתוביות" (rec 39): null when the take was never
+  // sent, else {stage: "send" (with done/total bytes) | "wait" (in the studio, the PC has not taken it) | "work" (the PC
+  // took it: received.json) | "done" (the words are on the take), asked (ms), known (the repo was read at least once)}
+  function txState(id) {
+    if (sendingTake?.id === id) return { stage: "send", done: sendingTake.done, total: sendingTake.total, known: true };
+    const s = state.sent[id];
+    if (!s) return null;
+    const asked = s.txAsk || s.asked || s.at, known = !!remote.head || remote.received.size > 0;
+    const sha = remote.transcripts.get(s.req);
+    if (sha && s.tx === sha) return { stage: "done", asked, known };
+    return { stage: sha || remote.received.has(s.req) ? "work" : "wait", asked, known };
+  }
+  // a transcript this phone asked for (💬 רק תמלול) that has not come back yet, asked in the last 6 hours
+  const txPending = () => Object.values(state.sent).some((s) => (s.want === "transcribe" || s.txAsk) && !s.tx
+    && Date.now() - (s.txAsk || s.asked || s.at) < 6 * 3_600_000);
   async function askCloud(s) {
     await putJson(`inbox/${s.req}/cloud.json`, { format: "eliran-studio-cloud", version: 1, id: s.req, at: Date.now() }, `phone: edit ${s.req} in the cloud`);
     s.cloud = Date.now(); saveState();
@@ -1133,5 +1154,5 @@ export function createStudio(ctx) {
   if (api) setTimeout(async () => { await loadClips().catch(() => {}); sync({ quiet: true }); }, 4000);
   window.__studio = { sync, open, close, received, editState, ticket, get remote() { return remote; }, get state() { return state; }, get clips() { return clips; }, get busy() { return busy; }, cfg: () => cfg };
   return { addClips, open, close, sync, get, openFor, buildSettings, sent: (id) => state.sent[id] || null, loadClips, received, libraryList, libraryClip, musicList, musicTrack,
-    presetsChanged, refreshPresets, connected: () => !!api, askTranscript, requestDownload: (url, note) => requestDownload(url, null, null, note), requestImage, assetFile, ticket };
+    presetsChanged, refreshPresets, connected: () => !!api, askTranscript, txState, requestDownload: (url, note) => requestDownload(url, null, null, note), requestImage, assetFile, ticket };
 }

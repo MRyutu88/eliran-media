@@ -20,7 +20,7 @@
      minutes; mixed old/new files crashed the page on "טוען…" (25.11). So every local module is loaded as file.js?v=N:
      the script below writes the import map (the CDN packages + each file in MODS -> ?v=N) and app.js?v=N is started at
      the end of the body. A new .js file of the page must be added to MODS (tests/rec/version.mjs checks it). -->
-<meta name="rec-version" content="38">
+<meta name="rec-version" content="39">
 <script>
   (function () {
     var V = document.querySelector('meta[name="rec-version"]').content;
@@ -406,6 +406,19 @@
   #ed-sh-ok span { display: inline; }
   .ed-field { display: flex; align-items: center; gap: 8px; }
   .ed-field .chips { justify-content: flex-start; flex: 1; }
+  /* rec 39: a panel's main button keeps .main's dark ink but .chips button drops its yellow: white text, readable */
+  .chips button.main { color: #fff; }
+  /* the transcript meter (rec 39, editor/p_subs.js fillMeter): 4 steps, a bar (percent while sending, running after) */
+  .ed-txm { display: flex; flex-direction: column; gap: 7px; }
+  .ed-txm-steps { display: flex; flex-wrap: wrap; gap: 4px; font-size: 12px; }
+  .ed-txm-steps span { padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); }
+  .ed-txm-steps .past { color: var(--ok); border-color: transparent; }
+  .ed-txm-steps .now { color: var(--ink); background: var(--hot); border-color: var(--hot); font-weight: 700; }
+  .ed-txm > b { display: block; height: 8px; border-radius: 999px; background: var(--card); overflow: hidden; }
+  .ed-txm > b i { display: block; height: 100%; width: 0; background: var(--hot); transition: width .2s; }
+  .ed-txm > b.busy i { width: 35%; animation: ed-txm-run 1.4s ease-in-out infinite; }
+  @keyframes ed-txm-run { from { transform: translateX(100%); } to { transform: translateX(-300%); } }
+  @media (prefers-reduced-motion: reduce) { .ed-txm > b.busy i { animation: none; width: 100%; opacity: .45; } }
   .ed-field .chips button { padding: 6px 10px; }
   .ed-lbl2 { font-size: 13px; color: var(--dim); min-width: 62px; }
   .ed-more { border-top: 1px solid var(--line); padding-top: 6px; display: flex; flex-direction: column; gap: 6px; }

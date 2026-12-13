@@ -915,7 +915,7 @@ const editor = createEditor({
   assets, // session 6: the media window (editor/p_mediawin.js)
   ticketMats: (id, take) => ticket.mats(id, take), // session 10: the ticket's news stories ("📰 חומרים" in the media window)
   studio: { connected: () => !!studioNow()?.connected(), askTranscript: (t) => studioNow().askTranscript(t), requestImage: (url) => studioNow().requestImage(url),
-            requestDownload: (url) => studioNow().requestDownload(url) },
+            requestDownload: (url) => studioNow().requestDownload(url), txState: (id) => studioNow()?.txState(id) || null },
   rerecord: (rec, info) => startRedo(rec, info), // version 21: "🎙 הקלט מחדש" on a take in the editor (v36: info.more = "➕ הקלט המשך")
   // version 23: the title presets go through the studio repo like the motion presets (studio.js syncTitles)
   titlesChanged: () => studioNow()?.presetsChanged(), refreshTitles: () => studioNow()?.refreshPresets(),
@@ -1244,6 +1244,7 @@ ui.setReset.onclick = () => {
 
 // ---- the studio ("🎬 סטודיו", studio.js): send takes, ask the PC for clips, get clips and projects back ----------------
 const studio = createStudio({ idb, allTakes, putTake, putMedia, getMedia, openEditor: (t) => openEditor(t), openSettings, download, say, setTranscript, pc, importTake,
+  txChanged: () => editor.cmd.txPaint?.(), // rec 39: the transcript meter in an open "💬 כתוביות" panel
   // version 22: the motion presets go through the studio repo (studio.js syncPresets, body.js mergePresets)
   presets: { get: () => presets, set: (p) => { presets = p; savePresets(presets); paintPresets(); } },
   titles: { get: loadTitles, set: (p) => { saveTitles(p); editor.titlesSynced(); } },
