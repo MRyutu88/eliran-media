@@ -151,7 +151,7 @@ export function install(E) {
     fw.append(el("span", "ed-lbl2", "גופן"), fr);
     for (const [k, f] of Object.entries(FONTS)) {
       const b = el("button", "", f.name);
-      b.style.fontFamily = `"${f.family}", system-ui`; b.style.fontWeight = f.weight;
+      b.style.fontFamily = `"${f.family}", system-ui`; b.style.fontWeight = f.weight; if (f.chip) b.style.fontSize = f.chip;
       b.setAttribute("aria-pressed", String(st.font === k));
       b.onclick = () => { const bf = snap(); set("font", k); changed(bf); sheet(); };
       fr.append(b);

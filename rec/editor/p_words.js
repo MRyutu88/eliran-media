@@ -3,7 +3,11 @@
 // playhead, split a word in two, join it with the next one, listen to it, delete it. E = the editor's shared context.
 // The words are edit.subs.words [{w, t, d}] on the take clock (subs.js); the lane shows a window of the take around the
 // playhead (time runs right to left, like the strips). Words stay sorted by t (studio_edit.py check).
-import { isCut } from "../edit.js";
+// rec 41: the cut parts are shaded on the lane; a word the output does not play (subs.js wordHeard) is greyed and is not
+// in the subtitles (the main timeline's pages), so "＋ מילה כאן" puts the word inside the kept part, and an added or
+// dragged word that still lands in a cut part gets a warning.
+import { normCuts, allCuts } from "../edit.js";
+import { wordHeard } from "../subs.js";
 import { el } from "./util.js";
 
 const MIN_D = 40;       // the shortest word (ms)
@@ -69,12 +73,27 @@ export function install(E) {
     list.splice(i + 1, 1);
     changed(before); sheet();
   }
+  const warnCut = (w) => { if (w && !wordHeard(E.S.edit, w)) flash("המילה בחלק שנחתך, ולכן לא תופיע בכתוביות. אפשר לגרור אותה לחלק שמושמע.", true); };
+  // where a new word goes: at the playhead, 300 ms, but inside the kept part there (it ends before the next cut part;
+  // at the very end of a kept part it ends there instead of starting there)
+  function addSpot(tv) {
+    const cuts = normCuts(allCuts(E.S.edit)), dur = E.S.dur;
+    let t = Math.max(0, Math.min(dur, tv));
+    const inside = cuts.find((c) => t >= c.from && t < c.to);
+    if (inside) t = inside.to;
+    const end = Math.min(dur, cuts.find((c) => c.from > t)?.from ?? dur);
+    if (end - t >= 150) return { t, d: Math.min(300, end - t) };
+    const start = Math.max(0, ...cuts.filter((c) => c.to <= t).map((c) => c.to));
+    const t0 = Math.max(start, end - 300);
+    return { t: t0, d: Math.max(MIN_D, end - t0) };
+  }
   function add() {
-    const before = snap(), tv = round(E.S.tv), w = { w: "מילה", t: tv, d: 300 };
+    const before = snap(), w = { w: "מילה", ...addSpot(round(E.S.tv)) };
     E.S.edit.subs.words.push(w);
     sortWords();
     pick(w); E.S.wfocus = true;
     changed(before); sheet();
+    warnCut(w);
   }
   function remove(w) {
     const before = snap();
@@ -110,11 +129,18 @@ export function install(E) {
     const head0 = () => { head.textContent = `מ-${(view.w0 / 1000).toFixed(1)} עד ${((view.w0 + win) / 1000).toFixed(1)} ש׳ בהקלטה`; };
     function paintLane() {
       lane.replaceChildren(cur);
+      for (const c of normCuts(allCuts(E.S.edit))) { // the cut parts: shaded, under the words
+        const a = Math.max(c.from, view.w0), b = Math.min(c.to, view.w0 + win);
+        if (b <= a) continue;
+        const z = el("div", "wd-cutz", "");
+        z.style.right = `${pct(a)}%`; z.style.width = `${((b - a) / win) * 100}%`;
+        lane.append(z);
+      }
       const list = sortWords(), sel = picked();
       let row = 0;
       for (const w of list) {
         if (w.t + w.d < view.w0 || w.t > view.w0 + win) continue;
-        const b = el("div", "wd-w" + (w === sel ? " sel" : "") + (isCut(E.S.edit, w.t + w.d / 2) ? " cut" : ""), "");
+        const b = el("div", "wd-w" + (w === sel ? " sel" : "") + (wordHeard(E.S.edit, w) ? "" : " cut"), "");
         b.append(el("span", "", w.w));
         b.dataset.row = String(row++ % 2);
         b._w = w;
@@ -154,13 +180,13 @@ export function install(E) {
       else if (drag.edge === "end") w.d = Math.max(MIN_D, round(drag.d0 + dt));
       else w.t = Math.max(0, round(drag.t0 + dt));
       const b = [...lane.children].find((c) => c._w === w);
-      if (b) paintBlock(b, w);
+      if (b) { paintBlock(b, w); b.classList.toggle("cut", !wordHeard(E.S.edit, w)); }
       dirty();
     };
     const finish = (e) => {
       if (!drag) return;
       const d = drag; drag = null;
-      if (d.moved) { sortWords(); changed(d.before); sheet(); return; }
+      if (d.moved) { sortWords(); changed(d.before); sheet(); warnCut(d.w); return; }
       if (d.w) { pick(d.w); pause(); seek(d.w.t + 1, true); sheet(); return; }
       const r = lane.getBoundingClientRect();
       pause(); seek(view.w0 + (r.right - e.clientX) / r.width * win, true); // a tap on the empty lane: the playhead there

@@ -29,11 +29,19 @@ const words = (subs) => [...(subs?.words || [])].filter((x) => String(x.w || "")
 // edit (optional, version 14) = the edit whose cuts apply: a word the output (almost) never plays is left out (a cut
 // mistake must not stay in its line; kept < 150 ms, or under half a short word), and a pause is measured on the output
 // clock (a cut silence is no pause). A typed word spread over the speech can span a cut and still be heard: it stays.
+const cutsOf = (edit) => (allCuts(edit || {}).length || edit?.holds?.length || edit?.order?.length ? edit : null);
+const heardIn = (cut, x) => {
+  if (!cut) return true;
+  const k = takeToOut(cut, x.t + x.d) - takeToOut(cut, x.t);
+  return k > 0 ? k >= Math.min(150, x.d / 2) : !isCut(cut, x.t);
+};
+// Does the output play word x {t, d} (take clock) enough for it to be in a page? The transcript editor (p_words.js, rec 41)
+// greys a word that is not and warns when an added or dragged word lands there.
+export const wordHeard = (edit, x) => heardIn(cutsOf(edit), x);
 export function subPages(subs, edit = null) {
-  const cut = allCuts(edit || {}).length || edit?.holds?.length || edit?.order?.length ? edit : null, out = (t) => (cut ? takeToOut(cut, t) : t);
+  const cut = cutsOf(edit), out = (t) => (cut ? takeToOut(cut, t) : t);
   const st = subStyle(subs), max = Math.max(1, st.words | 0), pages = [];
-  const heard = (x) => { const k = out(x.t + x.d) - out(x.t); return k > 0 ? k >= Math.min(150, x.d / 2) : !isCut(cut, x.t); };
-  const list = words(subs).filter((x) => !cut || heard(x));
+  const list = words(subs).filter((x) => heardIn(cut, x));
   let cur = null;
   list.forEach((x) => {
     const prev = cur?.words[cur.words.length - 1];

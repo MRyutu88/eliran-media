@@ -4,7 +4,7 @@
 // so a longer text gets wider, not smaller; lines wider than WRAP of the frame wrap at spaces.
 // The look (version 20, user 06.12) is the "שער צבעוני" post's (look.js): white Karantina with a lightly worn print and a
 // soft shadow, boxes with a hand-cut edge in the category gradient, and "gate" = the post's panel itself.
-// Fonts: Karantina for titles, Secular One for the rest (the user's pick for subtitles, 06.12), and three more, local copies of the Google Fonts
+// Fonts: Karantina for titles, Secular One for the rest (the user's pick for subtitles, 06.12), and ten more (12 in all since 14.12), local copies of the Google Fonts
 // subsets (SIL Open Font License) in fonts/, loaded with the FontFace API (no CSS), so the render never waits on a CDN.
 // Hebrew is drawn right to left (canvas direction "rtl" per line when the line starts with a Hebrew letter).
 import { CATS, DEFAULT_CAT, WHITE, DARK_TEXT, colorsOf, cutRect, wear, seedOf } from "./look.js";
@@ -13,11 +13,20 @@ export const REF = 1080; // the text canvas is drawn for a frame this wide, then
 const WRAP = 0.88;       // the widest line, as a fraction of the frame width
 
 export const FONTS = {
-  karantina: { name: "קרנטינה", family: "Karantina", weight: 700, file: "karantina", line: 0.92 },
+  karantina: { name: "קרנטינה", family: "Karantina", weight: 700, file: "karantina", line: 0.92, chip: "19px" },
   secular: { name: "סקולר", family: "Secular One", weight: 400, file: "secular-one", line: 1.2 },
   rubik: { name: "רוביק", family: "Rubik", weight: 800, file: "rubik", line: 1.18, range: "300 900" },
   suez: { name: "סואץ", family: "Suez One", weight: 400, file: "suez-one", line: 1.2 },
   fredoka: { name: "פרדוקה", family: "Fredoka", weight: 700, file: "fredoka", line: 1.15, range: "300 700" },
+  // 14.12, the user's pick from the specimen sheet (all OFL, one weight each; brand/fonts.md). chip = the picker
+  // button's font size, for the narrow faces
+  handjet: { name: "הנדג'ט", family: "Handjet", weight: 700, file: "handjet", line: 1.05, chip: "19px" },
+  bona: { name: "בונה נובה", family: "Bona Nova", weight: 700, file: "bona-nova", line: 1.15 },
+  cascadia: { name: "קסקדיה", family: "Cascadia Code", weight: 700, file: "cascadia-code", line: 1.2 },
+  amatic: { name: "אמטיק", family: "Amatic SC", weight: 700, file: "amatic-sc", line: 1.0, chip: "21px" },
+  mplus: { name: "אם-פלוס", family: "M PLUS Rounded 1c", weight: 800, file: "m-plus-rounded-1c", line: 1.2 },
+  lunasima: { name: "לונסימה", family: "Lunasima", weight: 700, file: "lunasima", line: 1.2 },
+  miriam: { name: "מרים", family: "Miriam Libre", weight: 700, file: "miriam-libre", line: 1.15 },
 };
 export const TEXT_STYLES = {
   title: { name: "כותרת", font: "karantina", color: WHITE, size: 0.15 },     // fill, lightly worn, soft shadow

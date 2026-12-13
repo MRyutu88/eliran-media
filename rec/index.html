@@ -20,7 +20,7 @@
      minutes; mixed old/new files crashed the page on "טוען…" (25.11). So every local module is loaded as file.js?v=N:
      the script below writes the import map (the CDN packages + each file in MODS -> ?v=N) and app.js?v=N is started at
      the end of the body. A new .js file of the page must be added to MODS (tests/rec/version.mjs checks it). -->
-<meta name="rec-version" content="40">
+<meta name="rec-version" content="41">
 <script>
   (function () {
     var V = document.querySelector('meta[name="rec-version"]').content;
@@ -338,6 +338,8 @@
   .wd-w[data-row="0"] { top: 4px; }
   .wd-w[data-row="1"] { top: 34px; }
   .wd-w.cut { opacity: .45; border-style: dashed; }
+  .wd-cutz { position: absolute; top: 0; bottom: 0; pointer-events: none; z-index: 0;
+             background: repeating-linear-gradient(135deg, #ffffff10 0 6px, transparent 6px 12px); border-inline: 1px dashed #ffffff30; }
   .wd-w.sel { background: #5a4812; border-color: var(--hot); border-width: 2px; z-index: 2; touch-action: none; }
   .wd-h { position: absolute; top: -2px; bottom: -2px; width: 16px; background: var(--hot); opacity: .85; border-radius: 4px; touch-action: none; }
   .wd-h.start { right: -9px; }
