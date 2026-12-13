@@ -20,7 +20,7 @@
      minutes; mixed old/new files crashed the page on "טוען…" (25.11). So every local module is loaded as file.js?v=N:
      the script below writes the import map (the CDN packages + each file in MODS -> ?v=N) and app.js?v=N is started at
      the end of the body. A new .js file of the page must be added to MODS (tests/rec/version.mjs checks it). -->
-<meta name="rec-version" content="36">
+<meta name="rec-version" content="37">
 <script>
   (function () {
     var V = document.querySelector('meta[name="rec-version"]').content;
@@ -168,6 +168,14 @@
             padding: calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom)); z-index: 5; }
   #result video { flex: 1; min-height: 0; width: 100%; object-fit: contain; border-radius: 12px; background: #000; }
   #result .meta { color: var(--dim); font-size: 13px; text-align: center; direction: rtl; }
+  /* the take's name on the result sheet, edited in place (version 37) */
+  #result-name-row { display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--line); border-radius: 12px;
+                     background: var(--card); cursor: text; }
+  #result-name-row span { color: var(--dim); }
+  #result-name { flex: 1; min-width: 0; padding: 11px 0; font: inherit; font-size: 16px; font-weight: 700; color: var(--cream);
+                 background: transparent; border: 0; outline: 0; }
+  #result-name-row:focus-within { border-color: var(--hot); }
+  #result button.danger { color: var(--raspberry); }
   #pick-input { display: none; }
   .chips button.danger { color: var(--raspberry); }
   #rec-dot { direction: ltr; }
@@ -739,6 +747,8 @@
 </div>
 
 <div id="result" hidden>
+  <label id="result-name-row" title="שנה שם"><span aria-hidden="true">✎</span><input id="result-name" type="text" maxlength="60" dir="auto"
+    enterkeyhint="done" autocomplete="off" aria-label="שם ההקלטה" placeholder="שם ההקלטה"></label>
   <video id="playback" controls playsinline></video>
   <div class="meta" id="meta"></div>
   <div class="row">
@@ -748,10 +758,16 @@
   <p id="result-note" class="hint"></p>
   <div class="row">
     <button id="result-edit">✂ ערוך</button>
+    <button id="result-more">➕ הקלט המשך</button>
+  </div>
+  <div class="row">
     <button id="result-replay">↻ נגן מחדש</button>
     <button id="save-perf">שמור קובץ ביצוע</button>
   </div>
-  <button id="again">סגור</button>
+  <div class="row">
+    <button id="result-del" class="danger">🗑 מחק הקלטה</button>
+    <button id="again">סגור</button>
+  </div>
 </div>
 
 <div id="studio" hidden>

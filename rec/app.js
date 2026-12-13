@@ -55,7 +55,7 @@ const ui = {
   set: $("settings"), setList: $("set-list"), setClose: $("set-close"), setReset: $("set-reset"),
   tabBody: $("tab-body"), tabVoice: $("tab-voice"), tabStudio: $("tab-studio"), tabGrads: $("tab-grads"), presetInput: $("preset-input"), resultNote: $("result-note"),
   result: $("result"), playback: $("playback"), meta: $("meta"), share: $("share"), save: $("save"), savePerf: $("save-perf"),
-  resultReplay: $("result-replay"), resultEdit: $("result-edit"), again: $("again"),
+  resultReplay: $("result-replay"), resultEdit: $("result-edit"), resultMore: $("result-more"), again: $("again"), resultName: $("result-name"), resultDel: $("result-del"),
   takes: $("takes"), takesList: $("takes-list"), takesClose: $("takes-close"), takesNote: $("takes-note"),
   rpBar: $("replay-bar"), rpTitle: $("rp-title"), rpAgain: $("rp-again"), rpRec: $("rp-rec"), rpStop: $("rp-stop"),
 };
@@ -536,7 +536,9 @@ ui.record.onclick = async () => {
 // editor opens on it. "✕ ביטול" goes back to the editor with nothing changed.
 function startRedo(rec, info) {
   redoing = { rec, info };
-  ui.redoText.textContent = info.more
+  ui.redoText.textContent = info.end
+    ? `➕ ממשיכים את ${rec.name || "ההקלטה"} מהסוף. הרוח = איפה שהיא נגמרה.`
+    : info.more
     ? `➕ ממשיכים את ${rec.name || "ההקלטה"}: הטייק החדש ייכנס אחרי טייק ${info.n}. הרוח = איפה שהוא נגמר.`
     : `🎙 מקליטים מחדש את טייק ${info.n} (${fmt(info.to - info.from)}). הרוח = איפה שהוא התחיל.`;
   ui.redoBar.hidden = false;
@@ -551,7 +553,7 @@ ui.redoCancel.onclick = async () => {
   if (!r || liveRec) return;
   redoing = null; ui.redoBar.hidden = true; ghostSrc = null; recUi(); say("");
   const t = (await allTakes()).find((x) => x.id === r.rec.id) || r.rec;
-  openEditor(t);
+  if (r.info.end) openResult(t); else openEditor(t); // version 37: from the result sheet, back to it
 };
 async function finishRedo({ rec, info }, perf) {
   say("מחבר את הטייק החדש להקלטה…");
@@ -612,9 +614,11 @@ function openResult(t) {
   ui.playback.src = lastUrl;
   ui.save.href = lastUrl;
   ui.save.download = f.name;
-  ui.meta.textContent = isolate([t.name, fmt(t.ms), t.segs ? segWord(t.segs) : "", t.drops ? (t.drops === 1 ? "טייק אחד הוסר" : `${t.drops} טייקים הוסרו`) : "",
+  ui.resultName.value = t.name;
+  ui.meta.textContent = isolate([fmt(t.ms), t.segs ? segWord(t.segs) : "", t.drops ? (t.drops === 1 ? "טייק אחד הוסר" : `${t.drops} טייקים הוסרו`) : "",
     `${(t.video.size / 1e6).toFixed(1)}MB`, t.audio ? "" : "בלי קול", t.videoType]);
   ui.share.hidden = !(navigator.canShare && navigator.canShare({ files: [f] }));
+  ui.resultMore.hidden = t.kind === "render" || !t.perf;
   ui.resultNote.textContent = t.kind === "render"
     ? "✓ הסרטון הערוך נשמר ב-🎞 הקלטות. הטיוטה נשארת: אפשר לחזור לערוך ולרנדר שוב."
     : "✓ ההקלטה נשמרה ב-🎞 הקלטות (הגולמי, עם קובץ הביצוע). אפשר לערוך עכשיו או לחזור אליה אחר כך, ולרנדר רק כשמוכנים.";
@@ -626,8 +630,63 @@ ui.share.onclick = () => current && shareTake(current);
 ui.savePerf.onclick = () => current && savePerf(current);
 ui.resultReplay.onclick = () => { if (current) { closeResult(); startReplay(current); } };
 ui.resultEdit.onclick = () => { if (current) { closeResult(); openEditor(current); } };
-function closeResult() { ui.playback.pause(); ui.result.hidden = true; }
+// Version 37: "➕ הקלט המשך" on the result sheet = the recording goes on from its end (the same screen as in the editor,
+// startRedo with info.end; edit.js moreEdit after the last take). The ghost = the video's last frame. At "■ סיים" the
+// editor opens on the new take (the sheet's video stays the first recording; the whole thing comes from the render).
+ui.resultMore.onclick = async () => {
+  const t = current;
+  if (!t?.perf || t.kind === "render") return;
+  const ghost = await lastFrame(ui.playback, t.ms);
+  closeResult();
+  startRedo(t, { more: true, end: true, from: null, ghost });
+};
+// The video's last frame as a 720x1280 canvas (null when the browser will not give it within 1.5 s).
+function lastFrame(v, ms) {
+  return new Promise((res) => {
+    let over = false;
+    const finish = (ok) => {
+      if (over) return; over = true;
+      v.removeEventListener("seeked", onSeek);
+      if (!ok || !v.videoWidth) return res(null);
+      try { const c = document.createElement("canvas"); c.width = 720; c.height = 1280; c.getContext("2d").drawImage(v, 0, 0, 720, 1280); res(c); }
+      catch { res(null); }
+    };
+    const onSeek = () => finish(true);
+    v.addEventListener("seeked", onSeek);
+    setTimeout(() => finish(!!v.videoWidth), 1500);
+    v.pause();
+    try { v.currentTime = Math.max(0, (Number.isFinite(v.duration) ? v.duration * 1000 : ms) / 1000 - 0.1); } catch { finish(false); }
+  });
+}
+function closeResult() { if (document.activeElement === ui.resultName) ui.resultName.blur(); ui.playback.pause(); ui.result.hidden = true; }
 ui.again.onclick = closeResult;
+// Version 37: rename and delete right on the result sheet, without going through 🎞 הקלטות.
+async function renameCurrent() {
+  const t = current, n = ui.resultName.value.trim().slice(0, 60);
+  if (!t) return;
+  if (!n) { ui.resultName.value = t.name; return; }
+  if (n === t.name) return;
+  t.name = n;
+  try { await putTake(t); } catch (e) { console.error("rename", e); say("לא הצלחתי לשמור את השם.", true); return; }
+  if (!ui.takes.hidden) renderTakes();
+  say("✓ השם נשמר."); setTimeout(() => say(""), 2000);
+}
+ui.resultName.onchange = renameCurrent;
+ui.resultName.onkeydown = (e) => {
+  if (e.key === "Enter") { e.preventDefault(); ui.resultName.blur(); }
+  else if (e.key === "Escape") { e.preventDefault(); ui.resultName.value = current?.name || ""; ui.resultName.blur(); }
+};
+ui.resultDel.onclick = async () => {
+  const t = current;
+  if (!t || !confirm(`בטוח שאתה רוצה למחוק את "${t.name}"?\nאי אפשר לשחזר אותה.`)) return;
+  try { await delTake(t.id); } catch (e) { console.error("delete", e); say("לא הצלחתי למחוק את ההקלטה.", true); return; }
+  current = null;
+  closeResult();
+  ui.playback.removeAttribute("src"); ui.playback.load();
+  if (lastUrl) { URL.revokeObjectURL(lastUrl); lastUrl = null; }
+  countDrafts(); if (!ui.takes.hidden) renderTakes(); gcMedia();
+  say("🗑 ההקלטה נמחקה."); setTimeout(() => say(""), 2500);
+};
 
 // ---- a performance file from outside (version 18): dragged in, picked, or from the PC's copy of a sent take ---------
 // Becomes a take without a video of its own (video null): the editor, "נגן מחדש" and the render work from the file.

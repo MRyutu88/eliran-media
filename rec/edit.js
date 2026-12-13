@@ -205,7 +205,8 @@ export function redoEdit(e, info, at, bHeader) {
 }
 // Version 36, "➕ הקלט המשך": a new recording appended at take time `at` (take.js appendTake, as "🎙 הקלט מחדש"), but
 // nothing is replaced: its takes play right after the take that starts at `after` (the last take = the recording
-// goes on). Nothing placed on the old takes moves.
+// goes on; after = null: after the last take in the output, from the result sheet, version 37). Nothing placed on the
+// old takes moves.
 export function moreEdit(e, after, at, bHeader) {
   const D = at + bHeader.durationMs;
   const order = seqOf(e).sections.map((x) => x.from);
@@ -215,7 +216,7 @@ export function moreEdit(e, after, at, bHeader) {
   for (const g of segs) e.joins.push({ id: newId(), t: Math.round(at + g.from) });
   for (const d of bHeader.drops || []) e.drops.push({ id: newId(), from: Math.round(at + d.from), to: Math.round(at + d.to), on: true });
   const news = segs.map((g) => Math.round(at + g.from));
-  const i = order.findIndex((x) => Math.abs(x - after) <= 1);
+  const i = after == null ? -1 : order.findIndex((x) => Math.abs(x - after) <= 1);
   if (i < 0) order.push(...news); else order.splice(i + 1, 0, ...news);
   if (order.every((x, j) => j === 0 || x > order[j - 1])) delete e.order; else e.order = order;
   return e;
