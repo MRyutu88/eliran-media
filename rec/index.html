@@ -20,7 +20,7 @@
      minutes; mixed old/new files crashed the page on "טוען…" (25.11). So every local module is loaded as file.js?v=N:
      the script below writes the import map (the CDN packages + each file in MODS -> ?v=N) and app.js?v=N is started at
      the end of the body. A new .js file of the page must be added to MODS (tests/rec/version.mjs checks it). -->
-<meta name="rec-version" content="37">
+<meta name="rec-version" content="38">
 <script>
   (function () {
     var V = document.querySelector('meta[name="rec-version"]').content;

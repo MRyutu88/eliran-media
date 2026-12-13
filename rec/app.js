@@ -769,7 +769,7 @@ function takeItem(t, draft) {
       ...(t.video ? [btn("▶ צפה", () => { ui.takes.hidden = true; openResult(t); })] : []),
       btn(draft ? "✂ המשך לערוך" : t.edit && t.kind !== "render" ? "✂ ערוך שוב" : "✂ ערוך", () => { ui.takes.hidden = true; openEditor(t); }),
       btn("↻ נגן מחדש", () => { ui.takes.hidden = true; startReplay(t); }),
-      ...(t.kind === "render" ? [] : [btn(studio.sent(t.id) ? "📤 נשלח ✓ (שוב)" : "📤 לסטודיו", () => { ui.takes.hidden = true; studio.open(t); })]),
+      ...(t.kind === "render" ? [] : [btn(studio.sent(t.id) ? "📤 נשלח ✓ (שוב)" : desk() ? "📤 לטלפון / לסטודיו" : "📤 למחשב / לסטודיו", () => { ui.takes.hidden = true; studio.open(t); })]),
       ...(t.video ? [btn("שתף", () => shareTake(t)), btn("שמור וידאו", () => download(t.video, videoFile(t).name))] : []),
       btn("שמור ביצוע", () => savePerf(t)),
       btn("✎ שם", async () => {
