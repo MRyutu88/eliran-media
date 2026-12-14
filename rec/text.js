@@ -73,7 +73,8 @@ export function loadFonts() {
 // ---- layout -----------------------------------------------------------------------------------------------------
 const seg = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter("he", { granularity: "grapheme" }) : null;
 const graphemes = (s) => (seg ? [...seg.segment(s)].map((x) => x.segment) : Array.from(s));
-const isRtl = (s) => { const m = s.match(/[A-Za-zÀ-ɏ֐-׿יִ-ﭏ]/); return !m || /[֐-׿יִ-ﭏ]/.test(m[0]); };
+// A line with any Hebrew letter (or no letters) reads right to left, also when it starts with English ("AI ...").
+const isRtl = (s) => /[֐-׿יִ-ﭏ]/.test(s) || !/[A-Za-zÀ-ɏ]/.test(s);
 const fontOf = (m) => FONTS[m.font] || FONTS[TEXT_STYLES[m.style]?.font] || FONTS.rubik;
 const styleOf = (m) => (TEXT_STYLES[m.style] ? m.style : "title");
 // Session 8 (docs/upgrade_plan.md): the alignment of the lines in a text, `align`: "right" | "center" | "left" | absent

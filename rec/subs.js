@@ -80,20 +80,45 @@ export function spreadWords(text, ranges) {
 
 // ---- drawing ------------------------------------------------------------------------------------------------
 const HEB = /[֐-׿יִ-ﭏ]/, LAT = /[A-Za-zÀ-ɏ]/;
-const dirOf = (w) => (HEB.test(w) ? "rtl" : LAT.test(w) ? "ltr" : null); // numbers and signs follow the page
-const CLOSE = /[.,:;!?…"'”׳״]+$/; // signs that end a word (and close a sentence)
-// The words in visual order with their x (left edge) and width: runs of the other direction stay in their own order.
-// A word against the page direction gives its closing signs to the page ("Zootopia 2." in a Hebrew page: the period
-// lands after the whole English run, on its left, as in typed text); a word with no letters ("2.") follows the page.
-// meas(text) -> width. -> {items: [{word, text, dir, x, wd}], width, dir} (a word can give two items, both `word`).
-export function layoutLine(list, meas, space) {
-  const pageDir = list.map((x) => dirOf(x.w)).find(Boolean) || "rtl";
+const dirOf = (w) => (HEB.test(w) ? "rtl" : LAT.test(w) ? "ltr" : null); // numbers and signs: by their neighbours
+const CLOSE = /[.,:;!?…"'”׳״)\]]+$/, OPEN = /^["'“„׳״(\[]+/; // signs that end / open a word
+const DIGIT = /\d/;
+// The words in visual order with their x (left edge) and width, by the rules of typed text (the Unicode bidi rules,
+// word by word). The page reads right to left when it has a Hebrew word (or `dir` says so: the whole transcript is
+// Hebrew), even when it starts with an English one ("ai יכול להיות מדהים": "ai" on the right). A run of the other
+// direction stays in its own order. A word against the page direction gives its closing signs to the page when the
+// run ends with it ("Zootopia 2." in a Hebrew page: the period lands after the whole English run, on its left) and its
+// opening signs when the run starts with it ("(AI"); inside the run they stay ("Ghost, of Yotei"). A number after an
+// English word joins its run ("Toy Story 5"), otherwise it follows the Hebrew ("פרק 2." drawn ".2"); a word of signs
+// only ("-") takes the direction of the words around it, or the page's.
+// meas(text) -> width. -> {items: [{word, text, dir, x, wd}], width, dir} (a word can give two or three items).
+export function layoutLine(list, meas, space, dir) {
+  const strong = list.map((x) => dirOf(x.w));
+  const pageDir = dir || (strong.includes("rtl") ? "rtl" : strong.includes("ltr") ? "ltr" : "rtl");
+  const res = []; // each word's resolved direction
+  let prev = pageDir;
+  list.forEach((x, i) => {
+    if (strong[i]) { res[i] = prev = strong[i]; return; }
+    if (DIGIT.test(x.w)) { res[i] = prev === "ltr" ? "ltr" : "rtl"; if (prev !== "ltr") prev = "rtl"; return; }
+    res[i] = null; // signs only: resolved below
+  });
+  const near = (i, step) => { for (let j = i + step; j >= 0 && j < list.length; j += step) if (res[j]) return res[j]; return pageDir; };
+  list.forEach((x, i) => { if (!res[i]) { const a = near(i, -1), b = near(i, 1); res[i] = a === b ? a : pageDir; } });
   const pieces = [];
-  for (const x of list) {
-    const d = dirOf(x.w) || pageDir, m = d !== pageDir ? x.w.match(CLOSE) : null;
-    if (m && m.index > 0) pieces.push({ word: x, text: x.w.slice(0, m.index), dir: d }, { word: x, text: m[0], dir: pageDir, glue: true });
-    else pieces.push({ word: x, text: x.w, dir: d });
-  }
+  list.forEach((x, i) => {
+    const d = res[i];
+    let text = x.w, head = "", tail = "";
+    if (d !== pageDir) {
+      const o = near(i, -1) !== d ? text.match(OPEN) : null;
+      if (o && o[0].length < text.length) { head = o[0]; text = text.slice(head.length); }
+      const c = near(i, 1) !== d ? text.match(CLOSE) : null;
+      if (c && c.index > 0) { tail = c[0]; text = text.slice(0, c.index); }
+    }
+    const sp = i > 0;
+    if (head) pieces.push({ word: x, text: head, dir: pageDir, sp });
+    pieces.push({ word: x, text, dir: d, sp: sp && !head });
+    if (tail) pieces.push({ word: x, text: tail, dir: pageDir, sp: false });
+  });
   const runs = [];
   for (const p of pieces) {
     p.wd = meas(p.text);
@@ -101,9 +126,9 @@ export function layoutLine(list, meas, space) {
     if (last && last.dir === p.dir && p.dir !== pageDir) last.pieces.push(p); // a run against the page direction stays together
     else runs.push({ dir: p.dir, pieces: [p] });
   }
-  const gap = (p, i) => (i === 0 || p.glue ? 0 : space);
+  const gap = (p, i) => (i === 0 || !p.sp ? 0 : space);
   const runW = (r) => r.pieces.reduce((s, p, i) => s + p.wd + gap(p, i), 0);
-  const runGap = (r, i) => (i === 0 || r.pieces[0].glue ? 0 : space);
+  const runGap = (r, i) => (i === 0 || !r.pieces[0].sp ? 0 : space);
   const width = runs.reduce((s, r, i) => s + runW(r) + runGap(r, i), 0);
   const items = [];
   let edge = pageDir === "rtl" ? width : 0; // runs go from the page's start edge
@@ -121,6 +146,14 @@ export function layoutLine(list, meas, space) {
   return { items, width, dir: pageDir };
 }
 
+// The direction of the whole transcript: right to left when any word is Hebrew (an English-only page inside it still
+// puts its closing period on the left, as typed Hebrew text does). Kept per words array.
+const subsDir = new WeakMap();
+function transcriptDir(words) {
+  if (!subsDir.has(words)) subsDir.set(words, words.some((x) => HEB.test(x.w)) ? "rtl" : null);
+  return subsDir.get(words);
+}
+
 // Draws the subtitle page of take time t into g (w x h output pixels): Secular One (or the style's font) in the style
 // color on a soft dark shadow with a thin dark edge (version 20, the post look; before: a thick ink outline), the spoken
 // word in the hot color and a little bigger.
@@ -134,10 +167,11 @@ export function drawSubs(g, w, h, edit, t, pages) {
   const fontStr = (px) => `${font.weight} ${px}px "${font.family}", system-ui, sans-serif`;
   g.save();
   g.font = fontStr(F);
-  let space = F * 0.3, lay = layoutLine(p.words, (s) => g.measureText(s).width, space);
+  const tdir = transcriptDir(subs.words);
+  let space = F * 0.3, lay = layoutLine(p.words, (s) => g.measureText(s).width, space, tdir);
   if (lay.width > WRAP * w) { // too wide: one smaller font for the whole page
     F *= WRAP * w / lay.width; g.font = fontStr(F); space = F * 0.3;
-    lay = layoutLine(p.words, (s) => g.measureText(s).width, space);
+    lay = layoutLine(p.words, (s) => g.measureText(s).width, space, tdir);
   }
   const x0 = (w - lay.width) / 2, y = st.y * h;
   g.textBaseline = "middle"; g.textAlign = "left"; g.lineJoin = "round"; g.direction = "ltr";
